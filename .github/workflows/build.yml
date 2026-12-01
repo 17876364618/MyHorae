@@ -22,14 +22,16 @@ jobs:
       matrix:
         include:
           - ver: '6.6'
-            branch: 'android15-6.6'
-            commit: 'c4127a25dcf3'
+            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_mt6991.git'
+            branch: 'oneplus/mt6991_v_15.0.2_ace5_ultra'
             bid: '${{ github.event.inputs.gki_66_bid || 15863337 }}'
           # 如需同时编译 6.1 / 5.15 通用版本，取消下方注释并填入对应 ci.android.com 的 build_id：
           # - ver: '6.1'
+          #   repo: 'https://android.googlesource.com/kernel/common'
           #   branch: 'android14-6.1'
           #   bid: '12345678'
           # - ver: '5.15'
+          #   repo: 'https://android.googlesource.com/kernel/common'
           #   branch: 'android14-5.15'
           #   bid: '12345678'
 
@@ -45,12 +47,7 @@ jobs:
       - name: Fetch GKI common kernel & Module.symvers
         run: |
           mkdir -p kernel_tree
-          if [ -n "${{ matrix.commit }}" ]; then
-            git clone --filter=blob:none -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
-            git -C kernel_tree/common checkout "${{ matrix.commit }}"
-          else
-            git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
-          fi
+          git clone --depth=1 -b "${{ matrix.branch }}" "${{ matrix.repo }}" kernel_tree/common
           curl -fsSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
             -o kernel_tree/Module.symvers || echo "::warning::Module.symvers not found (404), proceeding without it"
 
