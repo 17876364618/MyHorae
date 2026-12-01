@@ -23,6 +23,7 @@ jobs:
         include:
           - ver: '6.6'
             branch: 'android15-6.6'
+            commit: 'c4127a25dcf3'
             bid: '${{ github.event.inputs.gki_66_bid || 15863337 }}'
           # 如需同时编译 6.1 / 5.15 通用版本，取消下方注释并填入对应 ci.android.com 的 build_id：
           # - ver: '6.1'
@@ -45,6 +46,10 @@ jobs:
         run: |
           mkdir -p kernel_tree
           git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
+          if [ -n "${{ matrix.commit }}" ]; then
+            git -C kernel_tree/common fetch --depth=1 origin "${{ matrix.commit }}"
+            git -C kernel_tree/common checkout FETCH_HEAD
+          fi
           curl -fsSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
             -o kernel_tree/Module.symvers || echo "::warning::Module.symvers not found (404), proceeding without it"
 
