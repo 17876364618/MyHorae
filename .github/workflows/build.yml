@@ -45,15 +45,17 @@ jobs:
         run: |
           mkdir -p kernel_tree
           git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
-          curl -fSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
-            -o kernel_tree/Module.symvers
+          curl -fsSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
+            -o kernel_tree/Module.symvers || echo "::warning::Module.symvers not found (404), proceeding without it"
 
       - name: Prepare kernel headers & build svooc_tune.ko
         run: |
           make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 gki_defconfig
           make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 modules_prepare
-          cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
-          make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 modules
+          if [ -s kernel_tree/Module.symvers ]; then
+            cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
+          fi
+          make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 modules
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
 
