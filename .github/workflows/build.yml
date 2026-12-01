@@ -42,7 +42,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libssl-dev cpio python3 curl
+          sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libssl-dev cpio python3 curl dwarves
 
       - name: Fetch GKI common kernel & Module.symvers
         run: |
@@ -65,6 +65,7 @@ jobs:
             cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
           fi
           make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 modules
+          readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module" || true
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
 
