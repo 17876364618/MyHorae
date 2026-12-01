@@ -61,11 +61,17 @@ jobs:
             make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 gki_defconfig
           fi
           make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 modules_prepare
+          if [ "${{ matrix.ver }}" = "6.6" ] && ! grep -q "CONFIG_DEBUG_INFO_BTF_MODULES 1" kernel_tree/kout/include/generated/autoconf.h; then
+            echo "#define CONFIG_DEBUG_INFO_BTF_MODULES 1" >> kernel_tree/kout/include/generated/autoconf.h
+          fi
           if [ -s kernel_tree/Module.symvers ]; then
             cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
           fi
           make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KBUILD_MODPOST_WARN=1 modules
-          readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module" || true
+          readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module"
+          if [ "${{ matrix.ver }}" = "6.6" ]; then
+            readelf -r svooc_tune_src/svooc_tune.ko | grep -q "00000000000005b8.*cleanup_module"
+          fi
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
 
