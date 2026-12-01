@@ -71,7 +71,7 @@ jobs:
           make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=1 modules
           readelf -r svooc_tune_src/svooc_tune.ko | grep -A 5 "this_module"
           if [ "${{ matrix.ver }}" = "6.6" ]; then
-            readelf -r svooc_tune_src/svooc_tune.ko | grep -q "00000000000005b8.*cleanup_module"
+            readelf -r svooc_tune_src/svooc_tune.ko | grep -qE "0+5b8[[:space:]].*cleanup_module"
           fi
           mkdir -p "dist_ko/${{ matrix.ver }}"
           cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
