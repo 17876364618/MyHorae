@@ -1748,6 +1748,10 @@ pre.log-box {
             <span style="color:var(--md-on-surface-variant);font-size:11px">最大斜率(0.1°C/m)</span>
             <input type="number" id="svSlopeInput" class="num-input" value="15" min="1" max="100">
           </label>
+          <label style="display:flex;flex-direction:column;gap:2px">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">AP温控上限(0.1°C)</span>
+            <input type="number" id="svApMaxInput" class="num-input" value="620" min="0" max="750">
+          </label>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px">
           <span style="font-size:11px;color:var(--md-on-surface-variant)">配置持久化于 /data/adb/horae_policy/svooc_tune.conf</span>
@@ -1935,15 +1939,9 @@ pre.log-box {
     <div class="md-nav-indicator">
       <svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>
     </div>
-    <span>充电曲线</span>
+    <span>充电控制</span>
   </button>
 
-  <button class="md-nav-item" data-pane="paneOther" data-idx="3" onclick="switchPane('paneOther', this)">
-    <div class="md-nav-indicator">
-      <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
-    </div>
-    <span>其他温控</span>
-  </button>
 
   <button class="md-nav-item" data-pane="paneSystem" data-idx="4" onclick="switchPane('paneSystem', this)">
     <div class="md-nav-indicator">
@@ -4122,8 +4120,13 @@ async function chgRefreshStatus() {
     if (mtkCard) {
       if (s.mtk_supported) {
         mtkCard.style.display = '';
+        mtkCard.style.opacity = '';
+        mtkCard.style.pointerEvents = '';
         const mtkSw = $('mtkChgDisableSwitch');
-        if (mtkSw && !chgIsBusy) mtkSw.checked = !!s.mtk_chg_disabled;
+        if (mtkSw) {
+          mtkSw.disabled = false;
+          if (!chgIsBusy) mtkSw.checked = !!s.mtk_chg_disabled;
+        }
         const mtkBadge = $('mtkChgBadge');
         if (mtkBadge) {
           if (s.mtk_chg_disabled) {
@@ -4143,7 +4146,22 @@ async function chgRefreshStatus() {
           mtkSub.textContent = `劫持 thermal_core · 主板 ap_ntc ${apC}°C · 限流档位 ${st}（原厂 43°C 起限）`;
         }
       } else {
-        mtkCard.style.display = 'none';
+        mtkCard.style.display = '';
+        mtkCard.style.opacity = '0.5';
+        mtkCard.style.pointerEvents = 'none';
+        const mtkSw = $('mtkChgDisableSwitch');
+        if (mtkSw) {
+          mtkSw.disabled = true;
+          mtkSw.checked = false;
+        }
+        const mtkBadge = $('mtkChgBadge');
+        if (mtkBadge) {
+          mtkBadge.textContent = '不支持';
+          mtkBadge.style.backgroundColor = 'var(--md-surface-container-highest)';
+          mtkBadge.style.color = 'var(--md-on-surface-variant)';
+        }
+        const mtkSub = $('mtkChgSub');
+        if (mtkSub) mtkSub.textContent = '未检测到 MTK 充电温控节点';
       }
     }
     const votCard = $('votableCard');
