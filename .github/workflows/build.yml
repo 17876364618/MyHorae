@@ -45,10 +45,11 @@ jobs:
       - name: Fetch GKI common kernel & Module.symvers
         run: |
           mkdir -p kernel_tree
-          git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
           if [ -n "${{ matrix.commit }}" ]; then
-            git -C kernel_tree/common fetch --depth=1 origin "${{ matrix.commit }}"
-            git -C kernel_tree/common checkout FETCH_HEAD
+            git clone --filter=blob:none -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
+            git -C kernel_tree/common checkout "${{ matrix.commit }}"
+          else
+            git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
           fi
           curl -fsSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
             -o kernel_tree/Module.symvers || echo "::warning::Module.symvers not found (404), proceeding without it"
