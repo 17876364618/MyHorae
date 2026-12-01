@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "chg_hook",
+    "chg_inject",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

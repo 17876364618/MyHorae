@@ -1,0 +1,55 @@
+#!/system/bin/sh
+# ============================================================
+# Horae温控策略自定义 - 卸载还原脚本
+# 作者: 汲水拾遗
+# 作用: 卸载模块时删除 /data/oplus_lib/horae.conf 覆盖层并还原至原厂温控状态
+# ============================================================
+
+OVL="/data/oplus_lib/horae.conf"
+WORK="/data/adb/horae_policy"
+
+# 1. 移除自定义覆盖层，使 horae、charger HAL 与 MTK thermal_core 自动回退读取原厂配置
+chattr -i "$OVL" 2>/dev/null
+chmod 0644 "$OVL" 2>/dev/null
+rm -f "$OVL" \
+      /data/oplus_lib/charging_thermal_config_default.txt \
+      /data/oplus_lib/charging_hyper_mode_config.txt \
+      /data/oplus_lib/chg_inject \
+      /data/oplus_lib/libchg_hook.so 2>/dev/null
+rm -rf /data/vendor/thermal/custom 2>/dev/null
+
+# 2. 清理模块工作目录与备份文件
+for vn in COOL_DOWN VOOC_CURR PPS_CURR UFCS_CURR WIRED_FCC FCC; do
+    if [ -e "/proc/oplus-votable/$vn/force_active" ]; then
+        chmod 0644 "/proc/oplus-votable/$vn/force_active" 2>/dev/null
+        echo 0 > "/proc/oplus-votable/$vn/force_active" 2>/dev/null
+        chmod 0444 "/proc/oplus-votable/$vn/force_active" 2>/dev/null
+    fi
+done
+setprop persist.vendor.enable.cpulimit true 2>/dev/null
+[ -e /proc/game_opt/disable_cpufreq_limit ] && echo 0 > /proc/game_opt/disable_cpufreq_limit 2>/dev/null
+[ -w /sys/module/svooc_tune/parameters/enable ] && echo 0 > /sys/module/svooc_tune/parameters/enable 2>/dev/null
+grep -q '^svooc_tune ' /proc/modules 2>/dev/null && rmmod svooc_tune 2>/dev/null
+rm -rf "$WORK" 2>/dev/null
+
+# 3. 恢复原厂温控与充电服务状态并重载配置
+setprop persist.sys.horae.enable 1 2>/dev/null
+stop horae 2>/dev/null
+sleep 1
+start horae 2>/dev/null
+dumpsys horae config >/dev/null 2>&1
+pkill -f "vendor\.oplus\.hardware\.charger.*service" 2>/dev/null
+if [ -x /vendor/bin/thermal_intf ]; then
+    CUR_TP=$(cat /data/vendor/thermal/.current_tp 2>/dev/null | tr -d '\r\n ')
+    CUR_TP="${CUR_TP##*/}"
+    [ -n "$CUR_TP" ] || CUR_TP="thermal.conf"
+    for f in /vendor/etc/thermal/thermal_policy_*.conf /vendor/etc/thermal/*.conf; do
+        [ -f "$f" ] || continue
+        BN="${f##*/}"
+        case "$BN" in
+            "$CUR_TP"|disable_thermal*|thermal_evb.conf|thermal_mtbf.conf|thermal_options.conf) continue ;;
+            *) /vendor/bin/thermal_intf apply "$BN" >/dev/null 2>&1; sleep 0.15; break ;;
+        esac
+    done
+    /vendor/bin/thermal_intf apply "$CUR_TP" >/dev/null 2>&1
+fi

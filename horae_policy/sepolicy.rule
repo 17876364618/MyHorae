@@ -1,0 +1,4 @@
+allow hal_charger_oplus oplus_lib_file dir { search open read getattr }
+allow hal_charger_oplus oplus_lib_file file { open read getattr map execute }
+allow hal_charger_oplus tmpfs file { open read getattr map execute }
+allow thermal_core tmpfs file { open read getattr map execute }

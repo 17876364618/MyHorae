@@ -1,0 +1,95 @@
+name: Build SVOOC Tune & Pack Module
+
+on:
+  workflow_dispatch:
+    inputs:
+      gki_66_bid:
+        description: 'GKI 6.6 ci.android.com build_id (default 15863337 for PKB110 6.6.118)'
+        required: false
+        default: '15863337'
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'svooc_tune_src/**'
+      - 'horae_policy/**'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build-ko:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ver: '6.6'
+            branch: 'android15-6.6'
+            bid: '${{ github.event.inputs.gki_66_bid || 15863337 }}'
+          # 如需同时编译 6.1 / 5.15 通用版本，取消下方注释并填入对应 ci.android.com 的 build_id：
+          # - ver: '6.1'
+          #   branch: 'android14-6.1'
+          #   bid: '12345678'
+          # - ver: '5.15'
+          #   branch: 'android14-5.15'
+          #   bid: '12345678'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libssl-dev cpio python3 curl
+
+      - name: Fetch GKI common kernel & Module.symvers
+        run: |
+          mkdir -p kernel_tree
+          git clone --depth=1 -b "${{ matrix.branch }}" https://android.googlesource.com/kernel/common kernel_tree/common
+          curl -fSL "https://ci.android.com/builds/submitted/${{ matrix.bid }}/kernel_aarch64/latest/raw/Module.symvers" \
+            -o kernel_tree/Module.symvers
+
+      - name: Prepare kernel headers & build svooc_tune.ko
+        run: |
+          make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 gki_defconfig
+          make -C kernel_tree/common O=../kout ARCH=arm64 LLVM=1 modules_prepare
+          cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
+          make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 modules
+          mkdir -p "dist_ko/${{ matrix.ver }}"
+          cp -f svooc_tune_src/svooc_tune.ko "dist_ko/${{ matrix.ver }}/svooc_tune.ko"
+
+      - name: Upload svooc_tune.ko artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: svooc_tune-${{ matrix.ver }}
+          path: dist_ko/${{ matrix.ver }}/svooc_tune.ko
+
+  pack-module:
+    needs: build-ko
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled .ko artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: svooc_tune-*
+          path: collected_ko
+
+      - name: Assemble & pack module zip
+        run: |
+          mkdir -p horae_policy/tools/ko
+          for d in collected_ko/svooc_tune-*; do
+            [ -d "$d" ] || continue
+            ver="${d##*svooc_tune-}"
+            mkdir -p "horae_policy/tools/ko/$ver"
+            cp -f "$d/svooc_tune.ko" "horae_policy/tools/ko/$ver/svooc_tune.ko"
+            chmod 0644 "horae_policy/tools/ko/$ver/svooc_tune.ko"
+          done
+          bash build.sh
+
+      - name: Upload final KernelSU/Magisk module zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Horae-SVOOC-Module
+          path: Horae温控策略自定义_*.zip
