@@ -646,6 +646,7 @@ MAX_SLOPE=15
 MAX_SAFE_TEMP=445
 BATT_MAX_TEMP=480
 STOP_SOC=80
+AP_MAX_TEMP=620
 EOF
     fi
     if [ ! -d "$SVOOC_PARAM" ]; then
@@ -659,9 +660,10 @@ EOF
     printf '%s\n' "$MAX_SAFE_TEMP" > "$SVOOC_PARAM/max_safe_temp" || exit 1
     printf '%s\n' "$BATT_MAX_TEMP" > "$SVOOC_PARAM/batt_max_temp" || exit 1
     printf '%s\n' "$STOP_SOC" > "$SVOOC_PARAM/stop_soc" || exit 1
+    [ -w "$SVOOC_PARAM/ap_max_temp" ] && printf '%s\n' "${AP_MAX_TEMP:-620}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
     printf '1\n' > "$SVOOC_PARAM/reload" || { echo "ERR: kernel reload rejected"; exit 1; }
     printf '%s\n' "$ENABLE" > "$SVOOC_PARAM/enable" || exit 1
-    echo "OK: svooc_tune reloaded (enable=$ENABLE stop_soc=$STOP_SOC)"
+    echo "OK: svooc_tune reloaded (enable=$ENABLE stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-620})"
     ;;
 
 svooc_tune_apply)

@@ -21,6 +21,8 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/power_supply.h>
+#include <linux/string.h>
+#include <linux/thermal.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
@@ -403,6 +405,10 @@ static int stop_soc = 80;
 module_param(stop_soc, int, 0644);
 MODULE_PARM_DESC(stop_soc, "stop takeover when battery SOC >= stop_soc (1..100, default 80)");
 
+static int ap_max_temp = 620;
+module_param(ap_max_temp, int, 0644);
+MODULE_PARM_DESC(ap_max_temp, "ap_ntc spoof ceiling in 0.1C (default 620 = 62.0C, 0 = disabled)");
+
 /* 探进式状态机运行时状态 */
 static int sm_cur_idx = -1;
 static int sm_last_temp;
@@ -741,6 +747,56 @@ static struct kretprobe cgcl_krp = {
 	.maxactive = 16,
 };
 
+struct tz_ctx {
+	struct thermal_zone_device *tz;
+	int *temp;
+};
+
+static bool tz_kp_ok;
+
+static int tz_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct tz_ctx *ctx = (struct tz_ctx *)ri->data;
+
+	ctx->tz = (struct thermal_zone_device *)regs->regs[0];
+	ctx->temp = (int *)regs->regs[1];
+	return 0;
+}
+
+static int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct tz_ctx *ctx = (struct tz_ctx *)ri->data;
+	int ceil, t;
+
+	if (regs_return_value(regs) != 0)
+		return 0;
+	if (!READ_ONCE(enable))
+		return 0;
+	ceil = READ_ONCE(ap_max_temp);
+	if (ceil <= 0)
+		return 0;
+	if (ceil < 450)
+		ceil = 450;
+	if (ceil > 750)
+		ceil = 750;
+	if (!ctx->tz || !ctx->temp)
+		return 0;
+	if (strcmp(ctx->tz->type, "ap_ntc") != 0)
+		return 0;
+	t = READ_ONCE(*ctx->temp);
+	if (t < ceil * 100)
+		WRITE_ONCE(*ctx->temp, 35000);
+	return 0;
+}
+
+static struct kretprobe tz_krp = {
+	.kp.symbol_name = "thermal_zone_get_temp",
+	.handler = tz_ret,
+	.entry_handler = tz_entry,
+	.data_size = sizeof(struct tz_ctx),
+	.maxactive = 32,
+};
+
 static int __init svooc_tune_init(void)
 {
 	int ret;
@@ -757,9 +813,12 @@ static int __init svooc_tune_init(void)
 		return ret;
 	}
 	kp_ok = true;
+	if (register_kretprobe(&tz_krp) == 0)
+		tz_kp_ok = true;
 	if (READ_ONCE(enable))
 		psy_poll_fn(NULL);
-	pr_info("svooc_tune: ready (enable=%d)\n", enable ? 1 : 0);
+	pr_info("svooc_tune: ready (enable=%d, ap_max=%d)\n",
+		enable ? 1 : 0, READ_ONCE(ap_max_temp));
 	return 0;
 }
 
@@ -767,6 +826,10 @@ static void __exit svooc_tune_exit(void)
 {
 	WRITE_ONCE(enable, false);
 	cancel_delayed_work_sync(&psy_poll_dw);
+	if (tz_kp_ok) {
+		unregister_kretprobe(&tz_krp);
+		tz_kp_ok = false;
+	}
 	if (kp_ok) {
 		unregister_kretprobe(&cgcl_krp);
 		kp_ok = false;
