@@ -529,12 +529,13 @@ static int reload_set(const char *val, const struct kernel_param *kp)
 	next.stop_soc = clamp(READ_ONCE(stop_soc), 1, 100);
 
 	tune_lock(&flags);
-	if (g_bounds.ready) {
+	if (g_cgcl.bounds.ready) {
 		for (i = 0; i < next.n_steps; i++)
 			next.steps[i].level = clamp(next.steps[i].level,
-						    g_bounds.min_level, g_bounds.max_level);
-		if (next.max_safe_temp > g_bounds.safe_temp_max)
-			next.max_safe_temp = g_bounds.safe_temp_max;
+						    g_cgcl.bounds.min_level,
+						    g_cgcl.bounds.max_level);
+		if (next.max_safe_temp > g_cgcl.bounds.safe_temp_max)
+			next.max_safe_temp = g_cgcl.bounds.safe_temp_max;
 	}
 	g_active_cfg = next;
 	sm_cur_idx = -1;
