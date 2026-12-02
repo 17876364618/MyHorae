@@ -1054,7 +1054,7 @@ pre.log-box {
   left: 5px;
   top: 5px;
   bottom: 5px;
-  width: calc((100% - 10px) / 5);
+  width: calc((100% - 10px) / 4);
   border-radius: 999px;
   background: var(--glass-pill-bg);
   border: 1px solid var(--glass-border-subtle);
@@ -1729,28 +1729,28 @@ pre.log-box {
             <input type="number" id="svStopSocInput" class="num-input" value="80" min="1" max="100">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
-            <span style="color:var(--md-on-surface-variant);font-size:11px">目标壳温上限(0.1°C)</span>
-            <input type="number" id="svSafeTempInput" class="num-input" value="445" min="350" max="500">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">目标壳温上限(°C)</span>
+            <input type="number" id="svSafeTempInput" class="num-input" value="45" min="35" max="50">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
-            <span style="color:var(--md-on-surface-variant);font-size:11px">电芯兜底(0.1°C)</span>
-            <input type="number" id="svBattTempInput" class="num-input" value="480" min="380" max="520">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">电芯兜底(°C)</span>
+            <input type="number" id="svBattTempInput" class="num-input" value="48" min="38" max="52">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
             <span style="color:var(--md-on-surface-variant);font-size:11px">探进保持(秒)</span>
             <input type="number" id="svHoldInput" class="num-input" value="12" min="2" max="120">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
-            <span style="color:var(--md-on-surface-variant);font-size:11px">回升滞回(0.1°C)</span>
-            <input type="number" id="svHystInput" class="num-input" value="4" min="1" max="30">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">回升滞回(°C)</span>
+            <input type="number" id="svHystInput" class="num-input" value="1" min="1" max="5">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
-            <span style="color:var(--md-on-surface-variant);font-size:11px">最大斜率(0.1°C/m)</span>
-            <input type="number" id="svSlopeInput" class="num-input" value="15" min="1" max="100">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">最大斜率(°C/m)</span>
+            <input type="number" id="svSlopeInput" class="num-input" value="2" min="1" max="10">
           </label>
           <label style="display:flex;flex-direction:column;gap:2px">
-            <span style="color:var(--md-on-surface-variant);font-size:11px">AP温控上限(0.1°C)</span>
-            <input type="number" id="svApMaxInput" class="num-input" value="620" min="0" max="750">
+            <span style="color:var(--md-on-surface-variant);font-size:11px">AP温控上限(°C)</span>
+            <input type="number" id="svApMaxInput" class="num-input" value="62" min="0" max="75">
           </label>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px">
@@ -1943,7 +1943,7 @@ pre.log-box {
   </button>
 
 
-  <button class="md-nav-item" data-pane="paneSystem" data-idx="4" onclick="switchPane('paneSystem', this)">
+  <button class="md-nav-item" data-pane="paneSystem" data-idx="3" onclick="switchPane('paneSystem', this)">
     <div class="md-nav-indicator">
       <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     </div>
@@ -4228,12 +4228,12 @@ async function chgRefreshStatus() {
         if (!_svTuneUserEditing && !chgIsBusy) {
           if ($('svStepsInput') && s.sv_steps) $('svStepsInput').value = s.sv_steps;
           if ($('svHoldInput') && s.sv_hold !== undefined) $('svHoldInput').value = s.sv_hold;
-          if ($('svHystInput') && s.sv_hyst !== undefined) $('svHystInput').value = s.sv_hyst;
-          if ($('svSlopeInput') && s.sv_slope !== undefined) $('svSlopeInput').value = s.sv_slope;
-          if ($('svSafeTempInput') && s.sv_safe !== undefined) $('svSafeTempInput').value = s.sv_safe;
-          if ($('svBattTempInput') && s.sv_btemp !== undefined) $('svBattTempInput').value = s.sv_btemp;
+          if ($('svHystInput') && s.sv_hyst !== undefined) $('svHystInput').value = Math.max(1, Math.round(s.sv_hyst / 10));
+          if ($('svSlopeInput') && s.sv_slope !== undefined) $('svSlopeInput').value = Math.max(1, Math.round(s.sv_slope / 10));
+          if ($('svSafeTempInput') && s.sv_safe !== undefined) $('svSafeTempInput').value = Math.round(s.sv_safe / 10);
+          if ($('svBattTempInput') && s.sv_btemp !== undefined) $('svBattTempInput').value = Math.round(s.sv_btemp / 10);
           if ($('svStopSocInput') && s.sv_soc !== undefined) $('svStopSocInput').value = s.sv_soc;
-          if ($('svApMaxInput') && s.sv_ap !== undefined) $('svApMaxInput').value = s.sv_ap;
+          if ($('svApMaxInput') && s.sv_ap !== undefined) $('svApMaxInput').value = Math.round(s.sv_ap / 10);
         }
       } else {
         svCard.style.display = 'none';
@@ -5134,12 +5134,12 @@ async function svoocTuneApply(forceEnable) {
   const en = (typeof forceEnable === 'number') ? forceEnable : (sw && sw.checked ? 1 : 0);
   const steps = ($('svStepsInput')?.value || '').trim();
   const hold = parseInt($('svHoldInput')?.value, 10);
-  const hyst = parseInt($('svHystInput')?.value, 10);
-  const slope = parseInt($('svSlopeInput')?.value, 10);
-  const safeT = parseInt($('svSafeTempInput')?.value, 10);
-  const battT = parseInt($('svBattTempInput')?.value, 10);
+  const hyst = Math.round((parseFloat($('svHystInput')?.value) || 1) * 10);
+  const slope = Math.round((parseFloat($('svSlopeInput')?.value) || 2) * 10);
+  const safeT = Math.round((parseFloat($('svSafeTempInput')?.value) || 45) * 10);
+  const battT = Math.round((parseFloat($('svBattTempInput')?.value) || 48) * 10);
   const stopSoc = parseInt($('svStopSocInput')?.value, 10);
-  const apMax = parseInt($('svApMaxInput')?.value ?? '620', 10);
+  const apMax = Math.round((parseFloat($('svApMaxInput')?.value ?? '62') || 62) * 10);
 
   if (!/^[0-9:,]+$/.test(steps)) {
     toast('阶梯格式错误，示例: 405:22,415:18,425:15,435:12');
