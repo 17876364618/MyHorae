@@ -1661,8 +1661,9 @@ pre.log-box {
           <div class="tele-val" id="chgMPower">-- W</div>
         </div>
         <div class="tele-cell">
-          <div class="tele-label">实时电流</div>
+          <div class="tele-label">实时电流(电池)</div>
           <div class="tele-val" id="chgMCurr">-- A</div>
+          <div id="chgMIbus" style="font-size:10px;color:var(--md-on-surface-variant);margin-top:2px;display:none"></div>
         </div>
         <div class="tele-cell">
           <div class="tele-label">充电协议</div>
@@ -3997,6 +3998,21 @@ function chgRenderMetrics() {
   currEl.textContent = currA.toFixed(2) + ' A';
   currEl.style.color = online ? 'var(--md-primary)' : 'var(--md-warn)';
 
+  const ibusEl = $('chgMIbus');
+  if (ibusEl) {
+    const ibus = Number(chgLastStatus.ibus) || 0;
+    const vbus = Number(chgLastStatus.vbus) || 0;
+    if (online && (ibus > 0 || vbus > 0)) {
+      const parts = [];
+      if (ibus > 0) parts.push('输入 ' + (ibus / 1000).toFixed(2) + ' A');
+      if (vbus > 0) parts.push((vbus / 1000).toFixed(1) + 'V');
+      ibusEl.textContent = parts.join(' @ ');
+      ibusEl.style.display = 'block';
+    } else {
+      ibusEl.style.display = 'none';
+    }
+  }
+
   const protoEl = $('chgMProto');
   if (protoEl) {
     protoEl.textContent = chgFormatProtocol(chgLastStatus);
@@ -4036,7 +4052,7 @@ function chgRenderVoters(s) {
     const parts = String(s.vp_votes).split(',').map(Number);
     if (parts.length >= 4 && parts.every(n => Number.isFinite(n))) {
       const [maxC, apC, tempC, fullC] = parts;
-      srcLabel = '· SVOOC';
+      srcLabel = '· SVOOC (输入端)';
       items = [
         { label: 'DTBO曲线', ma: maxC * 100, text: maxC > 0 ? (maxC / 10).toFixed(1) + ' A' : '--' },
         { label: '上层温控', ma: apC * 100, text: apC > 0 ? (apC / 10).toFixed(1) + ' A' : '--' },
@@ -4047,7 +4063,11 @@ function chgRenderVoters(s) {
   }
 
   if (items.length === 0 && s.vot_items) {
-    srcLabel = s.vot_src ? '· ' + s.vot_src : '';
+    const srcName = String(s.vot_src || '');
+    const domainTag = (srcName === 'VOOC_CURR' || srcName === 'PPS_CURR' || srcName === 'UFCS_CURR')
+      ? ' (输入端)'
+      : (srcName === 'WIRED_FCC' || srcName === 'FCC') ? ' (电池端)' : '';
+    srcLabel = srcName ? ('· ' + srcName + domainTag) : '';
     const raw = String(s.vot_items).split(',').filter(Boolean);
     items = raw.map(pair => {
       const idx = pair.indexOf(':');

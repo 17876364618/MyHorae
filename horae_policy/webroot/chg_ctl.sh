@@ -235,6 +235,10 @@ status)
     USB_ONLINE=$(cat /sys/class/power_supply/usb/online 2>/dev/null | tr -d '\r\n ')
     USB_TYPE=$(cat /sys/class/power_supply/usb/type 2>/dev/null | tr -d '\r\n ')
     USB_SUB=$(grep -o '\[[^]]*\]' /sys/class/power_supply/usb/usb_type 2>/dev/null | tr -d '[]\r\n ')
+    USB_VBUS_RAW=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null | tr -d '\r\n ')
+    USB_VBUS=$(awk -v v="${USB_VBUS_RAW:-0}" 'BEGIN{ v+=0; if (v>100000 || v<-100000) v=int(v/1000); printf "%d", (v<0?-v:v) }')
+    USB_IBUS_RAW=$(cat /sys/class/power_supply/usb/current_now 2>/dev/null | tr -d '\r\n ')
+    USB_IBUS=$(awk -v v="${USB_IBUS_RAW:-0}" 'BEGIN{ v+=0; if (v>100000 || v<-100000) v=int(v/1000); printf "%d", (v<0?-v:v) }')
 
     HAS_DEFAULT="false"
     HAS_HYPER="false"
@@ -287,23 +291,40 @@ status)
     VOOC_ING=$(cat /sys/class/oplus_chg/battery/voocchg_ing 2>/dev/null | tr -d '\r\n ')
     PPS_ING=$(cat /sys/class/oplus_chg/battery/ppschg_ing 2>/dev/null | tr -d '\r\n ')
     VP_VOTES=""
+    CP_IBUS=""
     if [ "${VOOC_ING:-0}" = "1" ]; then
-        VP_LINE=$(dmesg 2>/dev/null | grep "oplus_voocphy_set_fastchg_current:max_curr" | tail -n 1)
-        if [ -n "$VP_LINE" ]; then
-            VP_VOTES=$(printf '%s\n' "$VP_LINE" | awk '
-                {
-                    m=a=t=f=-1
-                    if (match($0, /max_curr\[[0-9-]+\]/))  { s=substr($0,RSTART+9,RLENGTH-10); m=s }
-                    if (match($0, /ap_curr\[[0-9-]+\]/))   { s=substr($0,RSTART+8,RLENGTH-9);  a=s }
-                    if (match($0, /temp_curr\[[0-9-]+\]/)) { s=substr($0,RSTART+10,RLENGTH-11); t=s }
-                    if (match($0, /full_limit\[[0-9-]+\]/)){ s=substr($0,RSTART+11,RLENGTH-12); f=s }
-                    if (m != -1) printf "%s,%s,%s,%s", m, a, t, f
-                }')
-        fi
+        eval "$(dmesg 2>/dev/null | awk '
+            /oplus_voocphy_set_fastchg_current:max_curr/ {
+                m=a=t=f=-1
+                if (match($0, /max_curr\[[0-9-]+\]/))  m=substr($0,RSTART+9,RLENGTH-10)
+                if (match($0, /ap_curr\[[0-9-]+\]/))   a=substr($0,RSTART+8,RLENGTH-9)
+                if (match($0, /temp_curr\[[0-9-]+\]/)) t=substr($0,RSTART+10,RLENGTH-11)
+                if (match($0, /full_limit\[[0-9-]+\]/))f=substr($0,RSTART+11,RLENGTH-12)
+                if (m != -1) vp = m "," a "," t "," f
+            }
+            /oplus_voocphy_ibus_check_event_handle/ {
+                s = 0
+                for (i = 1; i <= NF; i++) {
+                    if ($i ~ /_cp_ibus$/ && $(i+1) == "=" && $(i+2) ~ /^-?[0-9]+$/) {
+                        v = $(i+2) + 0
+                        if (v < 0) v = -v
+                        s += v
+                    }
+                }
+                if (s > 0) ib = s
+            }
+            END {
+                if (vp != "") printf "VP_VOTES=\x27%s\x27\n", vp
+                if (ib > 0)   printf "CP_IBUS=\x27%d\x27\n", ib
+            }
+        ')"
     fi
+    IBUS="${CP_IBUS:-${USB_IBUS:-0}}"
 
     VOT_ACTIVE_SRC="WIRED_FCC"
-    if [ "${PPS_ING:-0}" = "1" ] && [ -r /proc/oplus-votable/PPS_CURR/status ]; then
+    if [ "${USB_SUB:-}" = "UFCS" ] && [ -r /proc/oplus-votable/UFCS_CURR/status ]; then
+        VOT_ACTIVE_SRC="UFCS_CURR"
+    elif [ "${PPS_ING:-0}" = "1" ] && [ -r /proc/oplus-votable/PPS_CURR/status ]; then
         VOT_ACTIVE_SRC="PPS_CURR"
     elif [ "${VOOC_ING:-0}" = "1" ] && [ -r /proc/oplus-votable/VOOC_CURR/status ]; then
         VOT_ACTIVE_SRC="VOOC_CURR"
@@ -371,8 +392,8 @@ status)
         fi
     fi
 
-    printf '{"pid":"%s","injected":%s,"temp":%s,"vbat":%s,"soc":%s,"curr":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_soc":%s,"sv_ap":%s}\n' \
-        "$PID" "$INJECTED" "${TEMP:-0}" "${VBAT:-0}" "${SOC:-0}" "${CURR:-0}" "${COOL:-0}" "${FAST:-0}" "${USB_ONLINE:-0}" "$USB_TYPE" "$USB_SUB" "${VOOC_EFF:-0}" "${WIRED_EFF:-0}" "$HAS_DEFAULT" "$HAS_HYPER" \
+    printf '{"pid":"%s","injected":%s,"temp":%s,"vbat":%s,"soc":%s,"curr":%s,"vbus":%s,"ibus":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_soc":%s,"sv_ap":%s}\n' \
+        "$PID" "$INJECTED" "${TEMP:-0}" "${VBAT:-0}" "${SOC:-0}" "${CURR:-0}" "${USB_VBUS:-0}" "${IBUS:-0}" "${COOL:-0}" "${FAST:-0}" "${USB_ONLINE:-0}" "$USB_TYPE" "$USB_SUB" "${VOOC_EFF:-0}" "${WIRED_EFF:-0}" "$HAS_DEFAULT" "$HAS_HYPER" \
         "$MTK_SUP" "$MTK_PID" "$MTK_INJ" "$MTK_DIS" "${AP_NTC:-0}" "${MTK_COOL_STATE:-0}" \
         "$VOT_SUP" "$VOT_WR" "${CD_ACT:-0}" "${CD_VAL:-0}" "$CD_EFF" "$CHG_VNAME" "${CHG_VACT:-0}" "${CHG_VVAL:-0}" "$CHG_VEFF" \
         "${VOOC_ING:-0}" "${PPS_ING:-0}" "$VP_VOTES" "$VOT_ACTIVE_SRC" "$VOT_ITEMS" \
