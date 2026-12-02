@@ -26,16 +26,16 @@ jobs:
             branch: 'oneplus/mt6991_v_15.0.2_ace5_ultra'
             bid: '${{ github.event.inputs.gki_66_bid || 15863337 }}'
           - ver: '6.12'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git'
-            branch: 'oneplus/sm8850_b_16.0.0_oneplus_15'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android16-6.12'
             bid: '0'
           - ver: '6.1'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8650.git'
-            branch: 'oneplus/sm8650_b_16.0.0_ace_5'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android14-6.1'
             bid: '0'
           - ver: '5.15'
-            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550.git'
-            branch: 'oneplus/sm8550_b_16.0.0_ace_3'
+            repo: 'https://android.googlesource.com/kernel/common'
+            branch: 'android13-5.15'
             bid: '0'
 
     steps:
@@ -68,7 +68,7 @@ jobs:
             cp -f kernel_tree/Module.symvers kernel_tree/kout/Module.symvers
           fi
           EXTRA_KCFLAGS=""
-          if [ "${{ matrix.ver }}" = "6.6" ]; then
+          if [ "${{ matrix.ver }}" = "6.1" ] || [ "${{ matrix.ver }}" = "6.6" ] || [ "${{ matrix.ver }}" = "6.12" ]; then
             EXTRA_KCFLAGS="-DCONFIG_DEBUG_INFO_BTF_MODULES=1"
           fi
           make -C kernel_tree/kout M="${{ github.workspace }}/svooc_tune_src" ARCH=arm64 LLVM=1 KCFLAGS="$EXTRA_KCFLAGS" KBUILD_MODPOST_WARN=1 modules
