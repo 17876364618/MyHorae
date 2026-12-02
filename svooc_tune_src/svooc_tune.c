@@ -899,14 +899,96 @@ static struct kretprobe tz_krp = {
 };
 
 /*
- * 借鉴 op13-cvchg full_hook 思路：在未达安全红线且 enable=1 时，
- * 拦截 CHG_FULL_* / LED_ON_VOTER / COOL_DOWN_VOTER 提前降流或禁用票，
- * 提升 SVOOC / UFCS / PPS 亮屏与中高电量充电速度。
+ * 双维度精准劫持内核投票器：
+ * 1. 自动探测 struct votable->name 偏移（跨 5.15/6.1/6.6/6.12 通用），
+ *    绝不触碰 CHG_DISABLE / WIRED_CHARGING_DISABLE / WIRED_CHARGE_SUSPEND / *_DISABLE，
+ *    保证游戏助手旁路供电 (MMI_CHG_VOTER / USER_VOTER) 与电池充电上限截止 (CHG_LIMIT_CHG_VOTER) 100% 正常。
+ * 2. 仅在电流类投票器 (VOOC_CURR / PPS_CURR / UFCS_CURR / WIRED_FCC / WIRED_ICL) 与 COOL_DOWN 上，
+ *    于未达 stop_soc / batt_max_temp 红线时拦截外部软件降流票，保留硬件异常与停充白名单。
  */
+static atomic_t g_votable_name_off = ATOMIC_INIT(-1);
+
+static bool is_known_votable_name(const char *s)
+{
+	static const char *const known[] = {
+		"VOOC_CURR", "PPS_CURR", "UFCS_CURR", "WIRED_FCC", "WIRED_ICL",
+		"COOL_DOWN", "CHG_DISABLE", "WIRED_CHARGING_DISABLE",
+		"WIRED_CHARGE_SUSPEND", "CHG_SUSPEND", "FV_MAX", "FV_MIN",
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(known); i++) {
+		if (strcmp(s, known[i]) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool get_votable_name(unsigned long votable_ptr, char *out, size_t out_sz)
+{
+	int off = atomic_read(&g_votable_name_off);
+	unsigned long ptr = 0;
+
+	if (!kaddr_valid(votable_ptr) || (votable_ptr & 7))
+		return false;
+
+	if (off >= 0) {
+		if (rd_mem(&ptr, (const void *)(votable_ptr + (unsigned long)off), sizeof(ptr)) != 0 ||
+		    !kaddr_valid(ptr))
+			return false;
+		memset(out, 0, out_sz);
+		if (rd_mem(out, (const void *)ptr, out_sz - 1) != 0)
+			return false;
+		return out[0] != '\0';
+	}
+
+	for (off = 0; off < 128; off += sizeof(unsigned long)) {
+		if (rd_mem(&ptr, (const void *)(votable_ptr + (unsigned long)off), sizeof(ptr)) != 0 ||
+		    !kaddr_valid(ptr))
+			continue;
+		memset(out, 0, out_sz);
+		if (rd_mem(out, (const void *)ptr, out_sz - 1) != 0)
+			continue;
+		if (is_known_votable_name(out)) {
+			atomic_cmpxchg(&g_votable_name_off, -1, off);
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool is_curr_votable(const char *vname)
+{
+	return strcmp(vname, "VOOC_CURR") == 0 ||
+	       strcmp(vname, "PPS_CURR") == 0 ||
+	       strcmp(vname, "UFCS_CURR") == 0 ||
+	       strcmp(vname, "WIRED_FCC") == 0 ||
+	       strcmp(vname, "WIRED_ICL") == 0;
+}
+
+static bool is_blocked_curr_client(const char *name)
+{
+	static const char *const blocked[] = {
+		"HIDL_VOTER", "USER_VOTER", "LED_ON_VOTER", "COOL_DOWN_VOTER",
+		"BCC_VOTER", "TEMP_VOTER", "THERM_VOTER", "STEP_VOTER",
+		"PLC_VOTER", "EIS_VOTER", "SLOW_CHG_VOTER", "PARALLEL_VOTER",
+		"IMP_VOTER",
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(blocked); i++) {
+		if (strcmp(name, blocked[i]) == 0)
+			return true;
+	}
+	return false;
+}
+
 static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 {
+	unsigned long votable_ptr = (unsigned long)regs->regs[0];
 	unsigned long client_ptr = (unsigned long)regs->regs[1];
-	char name[24];
+	char vname[28];
+	char cname[28];
 	int soc, btemp;
 
 	if (!READ_ONCE(enable) || !kaddr_valid(client_ptr))
@@ -919,16 +1001,27 @@ static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 	if (btemp >= g_active_cfg.batt_max_temp)
 		return 0;
 
-	memset(name, 0, sizeof(name));
-	rd_mem(name, (const void *)client_ptr, sizeof(name) - 1);
+	if (!get_votable_name(votable_ptr, vname, sizeof(vname)))
+		return 0;
 
-	if (strcmp(name, "CHG_FULL_COOL_VOTER") == 0 ||
-	    strcmp(name, "CHG_FULL_WARM_VOTER") == 0 ||
-	    strcmp(name, "CHG_FULL_VOTER") == 0) {
+	if (strcmp(vname, "COOL_DOWN") == 0) {
 		regs->regs[2] = 0;
 		regs->regs[3] = 0;
-	} else if (strcmp(name, "LED_ON_VOTER") == 0 ||
-		   strcmp(name, "COOL_DOWN_VOTER") == 0) {
+		return 0;
+	}
+
+	if (!is_curr_votable(vname))
+		return 0;
+
+	memset(cname, 0, sizeof(cname));
+	rd_mem(cname, (const void *)client_ptr, sizeof(cname) - 1);
+
+	if (strcmp(cname, "CHG_FULL_COOL_VOTER") == 0 ||
+	    strcmp(cname, "CHG_FULL_WARM_VOTER") == 0 ||
+	    strcmp(cname, "CHG_FULL_VOTER") == 0) {
+		regs->regs[2] = 0;
+		regs->regs[3] = 0;
+	} else if (is_blocked_curr_client(cname)) {
 		regs->regs[2] = 0;
 	}
 	return 0;
