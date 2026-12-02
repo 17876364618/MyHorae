@@ -239,7 +239,34 @@ static bool scan_strategy_get_data(unsigned long fn, struct strat_desc *sd)
 	return true;
 }
 
-static int resolve_strategy_get_data(const char *anchor_sym, struct strat_desc *sd)
+static bool scan_puc_get_data(unsigned long fn)
+{
+	u32 w[160];
+	int i;
+	bool has_stride = false, has_tbl = false;
+
+	if (!a64_entry_ok(rd_u32(fn)))
+		return false;
+
+	for (i = 0; i < 160; i++)
+		w[i] = rd_u32(fn + (unsigned long)i * 4);
+
+	for (i = 0; i < 160; i++) {
+		if ((w[i] & 0xFF800000u) == 0x52800000u &&
+		    ((w[i] >> 5) & 0xFFFFu) == CGCL_ROW_SZ) {
+			has_stride = true;
+		}
+		if ((w[i] & 0xFFC00000u) == 0xF9400000u) {
+			int off = (int)(((w[i] >> 10) & 0xFFFu) * 8);
+
+			if (off >= 0x200 && off <= 0x450)
+				has_tbl = true;
+		}
+	}
+	return has_stride && has_tbl;
+}
+
+static int resolve_strategy_get_data(const char *anchor_sym, struct strat_desc *sd, bool is_puc)
 {
 	struct kprobe anchor = { .symbol_name = anchor_sym };
 	unsigned long reg_fn, desc;
@@ -262,7 +289,7 @@ static int resolve_strategy_get_data(const char *anchor_sym, struct strat_desc *
 
 		if (!kaddr_valid(cand) || (cand & 3))
 			continue;
-		if (scan_strategy_get_data(cand, sd)) {
+		if (is_puc ? scan_puc_get_data(cand) : scan_strategy_get_data(cand, sd)) {
 			sd->gd_addr = cand;
 			pr_info("svooc_tune: %s get_data=%px (desc+%#x rows=%#x t=%#x lvl=%#x)\n",
 				anchor_sym, (void *)cand, off,
@@ -745,7 +772,55 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 
 static int puc_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
-	return strategy_ret_common((struct cgcl_ctx *)ri->data, regs, &g_puc, true);
+	struct cgcl_ctx *ctx = (struct cgcl_ctx *)ri->data;
+	int ret = (int)regs->regs[0];
+	unsigned long flags;
+	s32 cur_ma = 0, target_ma = 0;
+	int temp, soc, btemp, i, lvl, sv_min, sv_max;
+
+	if (ret < 0 || !kaddr_valid(ctx->out_ptr) || (ctx->out_ptr & 3))
+		return 0;
+	if (!READ_ONCE(enable))
+		return 0;
+
+	soc = atomic_read(&g_cached_soc);
+	btemp = atomic_read(&g_cached_btemp);
+	cur_ma = READ_ONCE(*(s32 *)ctx->out_ptr);
+	if (cur_ma <= 0)
+		return 0;
+
+	tune_lock(&flags);
+	if (g_active_cfg.stop_soc < 100 && soc >= g_active_cfg.stop_soc) {
+		tune_unlock(flags);
+		return 0;
+	}
+	temp = sm_last_temp > 0 ? sm_last_temp : btemp;
+	if (temp < 0 || temp > 750 ||
+	    temp >= g_active_cfg.max_safe_temp ||
+	    btemp >= g_active_cfg.batt_max_temp) {
+		tune_unlock(flags);
+		return 0;
+	}
+	lvl = g_active_cfg.steps[g_active_cfg.n_steps - 1].level;
+	for (i = 0; i < g_active_cfg.n_steps; i++) {
+		if (temp <= g_active_cfg.steps[i].temp_max) {
+			lvl = g_active_cfg.steps[i].level;
+			break;
+		}
+	}
+	sv_min = g_active_cfg.steps[g_active_cfg.n_steps - 1].level;
+	sv_max = g_active_cfg.steps[0].level;
+	if (sv_max > sv_min)
+		target_ma = 3000 + (lvl - sv_min) * (11000 - 3000) / (sv_max - sv_min);
+	else
+		target_ma = 6000;
+	tune_unlock(flags);
+
+	if (target_ma > cur_ma) {
+		WRITE_ONCE(*(s32 *)ctx->out_ptr, target_ma);
+		atomic_inc(&stat_overrides);
+	}
+	return 0;
 }
 
 static struct kretprobe cgcl_krp = {
@@ -860,7 +935,7 @@ static int __init svooc_tune_init(void)
 
 	INIT_DELAYED_WORK(&psy_poll_dw, psy_poll_fn);
 
-	if (resolve_strategy_get_data("cgcl_strategy_register", &g_cgcl) != 0 || !g_cgcl.gd_addr) {
+	if (resolve_strategy_get_data("cgcl_strategy_register", &g_cgcl, false) != 0 || !g_cgcl.gd_addr) {
 		pr_err("svooc_tune: cgcl_strategy_get_data not found\n");
 		return -ENOENT;
 	}
@@ -873,8 +948,8 @@ static int __init svooc_tune_init(void)
 	}
 	kp_ok = true;
 
-	if ((resolve_strategy_get_data("puc2_strategy_register", &g_puc) == 0 ||
-	     resolve_strategy_get_data("puc_strategy_register", &g_puc) == 0) &&
+	if ((resolve_strategy_get_data("puc2_strategy_register", &g_puc, true) == 0 ||
+	     resolve_strategy_get_data("puc_strategy_register", &g_puc, true) == 0) &&
 	    g_puc.gd_addr) {
 		puc_krp.kp.addr = (kprobe_opcode_t *)g_puc.gd_addr;
 		if (register_kretprobe(&puc_krp) == 0)
