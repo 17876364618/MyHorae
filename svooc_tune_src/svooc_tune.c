@@ -110,12 +110,26 @@ static inline void tune_unlock(unsigned long flags)
 /* ============================================================================
  * 动态解析 cgcl_strategy_get_data 与结构体偏移
  * ==========================================================================*/
-static unsigned long g_cgcl_gd_addr;
-static int g_rows_off = -1;
-static int g_cur_lvl_off = -1;
-static int g_last_temp_off = -1;
-static int g_out_off = -1;     /* kprobe 挂载点：str w3, [x20] 之后，或 kretprobe */
+struct cgcl_bounds {
+	bool ready;
+	int num_rows;
+	int min_level;
+	int max_level;
+	int safe_temp_max;
+};
+
+struct strat_desc {
+	unsigned long gd_addr;
+	int rows_off;
+	int cur_lvl_off;
+	int last_temp_off;
+	struct cgcl_bounds bounds;
+};
+
+static struct strat_desc g_cgcl = { .rows_off = -1, .cur_lvl_off = -1, .last_temp_off = -1 };
+static struct strat_desc g_puc = { .rows_off = -1, .cur_lvl_off = -1, .last_temp_off = -1 };
 static bool kp_ok;
+static bool puc_kp_ok;
 
 static bool a64_entry_ok(u32 insn)
 {
@@ -149,7 +163,7 @@ static unsigned long decode_adrp_add(unsigned long pc, u32 adrp, u32 add)
 	return (pc & ~0xFFFUL) + (unsigned long)imm + (unsigned long)((add >> 10) & 0xFFFu);
 }
 
-static unsigned long find_cgcl_desc(unsigned long reg_fn)
+static unsigned long find_strategy_desc(unsigned long reg_fn)
 {
 	u32 w[12];
 	int i;
@@ -170,11 +184,11 @@ static unsigned long find_cgcl_desc(unsigned long reg_fn)
 	return 0;
 }
 
-/* 校验函数体是否符合 cgcl_strategy_get_data 指纹，并提取关键偏移 */
-static bool scan_cgcl_get_data(unsigned long fn)
+/* 校验函数体是否符合 strategy_get_data 指纹，并提取关键偏移 */
+static bool scan_strategy_get_data(unsigned long fn, struct strat_desc *sd)
 {
 	u32 w[160];
-	u32 base_mask = 1u << 0; /* x0 = cgcl */
+	u32 base_mask = 1u << 0; /* x0 = strategy struct */
 	int i;
 	bool has_stride = false;
 	int rows_off = -1, lvl_off = -1, temp_off = -1;
@@ -186,19 +200,16 @@ static bool scan_cgcl_get_data(unsigned long fn)
 		w[i] = rd_u32(fn + (unsigned long)i * 4);
 
 	for (i = 0; i < 160; i++) {
-		/* mov xRd, x0 */
 		if ((w[i] & 0xFFFFFFE0u) == 0xAA0003E0u) {
 			u32 rd = w[i] & 0x1Fu;
 
 			if (rd < 31)
 				base_mask |= (1u << rd);
 		}
-		/* mov w?, #0x14 (行步长 20B) */
 		if ((w[i] & 0xFF800000u) == 0x52800000u &&
 		    ((w[i] >> 5) & 0xFFFFu) == CGCL_ROW_SZ) {
 			has_stride = true;
 		}
-		/* ldr x?, [xBase, #imm] -> rows 指针 (偏移通常在 0x08..0x30) */
 		if (rows_off < 0 && (w[i] & 0xFFC00000u) == 0xF9400000u) {
 			u32 rn = (w[i] >> 5) & 0x1Fu;
 			int off = (int)(((w[i] >> 10) & 0xFFFu) * 8);
@@ -206,16 +217,15 @@ static bool scan_cgcl_get_data(unsigned long fn)
 			if ((base_mask & (1u << rn)) && off >= 0x08 && off <= 0x30)
 				rows_off = off;
 		}
-		/* ldr w?, [xBase, #imm] -> last_temp / cur_level */
 		if ((w[i] & 0xFFC00000u) == 0xB9400000u) {
 			u32 rn = (w[i] >> 5) & 0x1Fu;
 			int off = (int)(((w[i] >> 10) & 0xFFFu) * 4);
 
 			if ((base_mask & (1u << rn)) && off >= 0x20 && off <= 0x48) {
 				if (temp_off < 0)
-					temp_off = off; /* 先读 last_temp */
+					temp_off = off;
 				else if (lvl_off < 0 && off != temp_off)
-					lvl_off = off;  /* 再读 cur_level */
+					lvl_off = off;
 			}
 		}
 	}
@@ -223,86 +233,67 @@ static bool scan_cgcl_get_data(unsigned long fn)
 	if (!has_stride || rows_off < 0 || temp_off < 0 || lvl_off < 0)
 		return false;
 
-	/* 确保 temp_off 与 lvl_off 顺序对应 cgcl 结构 (last_temp 在 cur_level 后或前均可，后续按 cmp 校验) */
-	g_rows_off = rows_off;
-	g_last_temp_off = temp_off;
-	g_cur_lvl_off = lvl_off;
+	sd->rows_off = rows_off;
+	sd->last_temp_off = temp_off;
+	sd->cur_lvl_off = lvl_off;
 	return true;
 }
 
-static int resolve_cgcl_get_data(void)
+static int resolve_strategy_get_data(const char *anchor_sym, struct strat_desc *sd)
 {
-	struct kprobe anchor = { .symbol_name = "cgcl_strategy_register" };
+	struct kprobe anchor = { .symbol_name = anchor_sym };
 	unsigned long reg_fn, desc;
 	int off;
 
-	if (register_kprobe(&anchor)) {
-		pr_err("svooc_tune: anchor cgcl_strategy_register not found\n");
+	if (register_kprobe(&anchor))
 		return -ENOENT;
-	}
 	reg_fn = (unsigned long)anchor.addr;
 	unregister_kprobe(&anchor);
 
 	if (!kaddr_valid(reg_fn) || (reg_fn & 3))
 		return -EINVAL;
 
-	desc = find_cgcl_desc(reg_fn);
-	if (!kaddr_valid(desc) || (desc & 7)) {
-		pr_err("svooc_tune: decode cgcl_strategy_desc failed\n");
+	desc = find_strategy_desc(reg_fn);
+	if (!kaddr_valid(desc) || (desc & 7))
 		return -EINVAL;
-	}
 
-	/* 跨版本扫描 desc + 0x10 .. 0x70 里的函数指针，自动匹配 get_data */
 	for (off = 0x10; off <= 0x70; off += 8) {
 		unsigned long cand = rd_u64(desc + (unsigned long)off);
 
 		if (!kaddr_valid(cand) || (cand & 3))
 			continue;
-		if (scan_cgcl_get_data(cand)) {
-			g_cgcl_gd_addr = cand;
-			g_out_off = off;
-			pr_info("svooc_tune: cgcl get_data=%px (desc+%#x rows=%#x t=%#x lvl=%#x)\n",
-				(void *)cand, off, g_rows_off, g_last_temp_off, g_cur_lvl_off);
+		if (scan_strategy_get_data(cand, sd)) {
+			sd->gd_addr = cand;
+			pr_info("svooc_tune: %s get_data=%px (desc+%#x rows=%#x t=%#x lvl=%#x)\n",
+				anchor_sym, (void *)cand, off,
+				sd->rows_off, sd->last_temp_off, sd->cur_lvl_off);
 			return 0;
 		}
 	}
-
-	pr_err("svooc_tune: cgcl_strategy_get_data fingerprint mismatch\n");
 	return -ENOENT;
 }
 
 /* ============================================================================
- * 动态安全边界（首次从当前设备生效的 cgcl 策略表提取）
+ * 动态安全边界（首次从当前设备生效的策略表提取）
  * ==========================================================================*/
-struct cgcl_bounds {
-	bool ready;
-	int num_rows;
-	int min_level;
-	int max_level;
-	int safe_temp_max;
-};
-static struct cgcl_bounds g_bounds;
-
-static void detect_bounds_locked(unsigned long cgcl_ptr)
+static void detect_bounds_locked(unsigned long ptr, struct strat_desc *sd, int max_val)
 {
 	unsigned long rows_ptr;
 	s32 row[5];
 	int i, min_l = 0x7fffffff, max_l = -1, max_t = -1;
 
-	if (g_bounds.ready || !kaddr_valid(cgcl_ptr) || (cgcl_ptr & 7))
+	if (sd->bounds.ready || !kaddr_valid(ptr) || (ptr & 7))
 		return;
 
-	rows_ptr = rd_u64(cgcl_ptr + (unsigned long)g_rows_off);
+	rows_ptr = rd_u64(ptr + (unsigned long)sd->rows_off);
 	if (!kaddr_valid(rows_ptr) || (rows_ptr & 3))
 		return;
 
-	/* 最多扫描 CGCL_MAX_ROWS 行，直到遇到非法温度/跳变索引停止 */
 	for (i = 0; i < CGCL_MAX_ROWS; i++) {
 		rd_mem(row, (const void *)(rows_ptr + (unsigned long)i * CGCL_ROW_SZ), CGCL_ROW_SZ);
-		/* 合法性校验：temp_low ∈ [0, 700], temp_high ∈ (temp_low, 750], level ∈ [1, 100] */
 		if (row[0] < 0 || row[0] > 700 ||
 		    row[1] <= row[0] || row[1] > 750 ||
-		    row[2] <= 0 || row[2] > 100 ||
+		    row[2] <= 0 || row[2] > max_val ||
 		    row[3] < 0 || row[3] >= CGCL_MAX_ROWS ||
 		    row[4] < 0 || row[4] >= CGCL_MAX_ROWS) {
 			break;
@@ -313,7 +304,6 @@ static void detect_bounds_locked(unsigned long cgcl_ptr)
 			max_l = row[2];
 		if (row[1] > max_t)
 			max_t = row[1];
-		/* 末行特征：升温下一跳指向自身 */
 		if (row[3] == i && i > 0) {
 			i++;
 			break;
@@ -323,11 +313,11 @@ static void detect_bounds_locked(unsigned long cgcl_ptr)
 	if (i < 2 || min_l > max_l || max_t < 350)
 		return;
 
-	g_bounds.num_rows = i;
-	g_bounds.min_level = min_l;
-	g_bounds.max_level = max_l;
-	g_bounds.safe_temp_max = max_t;
-	g_bounds.ready = true;
+	sd->bounds.num_rows = i;
+	sd->bounds.min_level = min_l;
+	sd->bounds.max_level = max_l;
+	sd->bounds.safe_temp_max = max_t;
+	sd->bounds.ready = true;
 	pr_info("svooc_tune: bounds detected rows=%d level=[%d..%d] safe_temp_max=%d\n",
 		i, min_l, max_l, max_t);
 }
@@ -570,10 +560,14 @@ static int status_get(char *buf, const struct kernel_param *kp)
 	int ready, min_l, max_l, smax, idx, ltemp, lout;
 
 	tune_lock(&flags);
-	ready = g_bounds.ready ? 1 : 0;
-	min_l = g_bounds.min_level;
-	max_l = g_bounds.max_level;
-	smax = g_bounds.safe_temp_max;
+	{
+		const struct cgcl_bounds *b = g_cgcl.bounds.ready ? &g_cgcl.bounds : &g_puc.bounds;
+
+		ready = b->ready ? 1 : 0;
+		min_l = b->min_level;
+		max_l = b->max_level;
+		smax = b->safe_temp_max;
+	}
 	idx = sm_cur_idx;
 	ltemp = sm_last_temp;
 	lout = sm_last_out;
@@ -623,9 +617,9 @@ static int cgcl_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
-static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
+static int strategy_ret_common(struct cgcl_ctx *ctx, struct pt_regs *regs,
+			       struct strat_desc *sd, bool is_puc)
 {
-	struct cgcl_ctx *ctx = (struct cgcl_ctx *)ri->data;
 	int ret = (int)regs->regs[0];
 	unsigned long flags;
 	s32 shell_temp = 0;
@@ -641,10 +635,10 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 	btemp = atomic_read(&g_cached_btemp);
 
 	tune_lock(&flags);
-	if (!g_bounds.ready)
-		detect_bounds_locked(ctx->cgcl);
+	if (!sd->bounds.ready)
+		detect_bounds_locked(ctx->cgcl, sd, is_puc ? 15000 : 100);
 
-	if (!READ_ONCE(enable) || !g_bounds.ready) {
+	if (!READ_ONCE(enable) || !sd->bounds.ready) {
 		tune_unlock(flags);
 		return 0;
 	}
@@ -664,14 +658,12 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		sm_soc_latched = false;
 	}
 
-	/* 从原厂刚更新完的 cgcl->last_temp 读取实时温度（无拟合壳温机型自动为真实电池温度） */
-	shell_temp = (s32)rd_u32(ctx->cgcl + (unsigned long)g_last_temp_off);
+	shell_temp = (s32)rd_u32(ctx->cgcl + (unsigned long)sd->last_temp_off);
 	sm_last_temp = shell_temp;
 
-	/* 异常传感器值拦截（fail-closed） + 双重温度红线交还原厂 */
 	if (shell_temp < 0 || shell_temp > 750 ||
 	    shell_temp >= g_active_cfg.max_safe_temp ||
-	    shell_temp >= g_bounds.safe_temp_max ||
+	    shell_temp >= sd->bounds.safe_temp_max ||
 	    btemp >= g_active_cfg.batt_max_temp) {
 		sm_cur_idx = -1;
 		tune_unlock(flags);
@@ -680,7 +672,6 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 
 	now_ns = ktime_get_boottime_ns();
 
-	/* 计算温升斜率 (0.1°C/min) */
 	if (sm_slope_ts_ns == 0) {
 		sm_slope_ts_ns = now_ns;
 		sm_slope_temp = shell_temp;
@@ -696,7 +687,6 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		}
 	}
 
-	/* 初始化或根据当前温度直接定位初始档位 */
 	if (sm_cur_idx < 0 || sm_cur_idx >= g_active_cfg.n_steps) {
 		sm_cur_idx = g_active_cfg.n_steps - 1;
 		for (i = 0; i < g_active_cfg.n_steps; i++) {
@@ -707,13 +697,11 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		}
 		sm_hold_start_ns = now_ns;
 	} else {
-		/* 1. 超出当前档温度上限 -> 立即退档 */
 		while (sm_cur_idx < g_active_cfg.n_steps - 1 &&
 		       shell_temp > g_active_cfg.steps[sm_cur_idx].temp_max) {
 			sm_cur_idx++;
 			sm_hold_start_ns = now_ns;
 		}
-		/* 2. 低于上一档门槛 (带滞回) + 保持窗口 + 温升斜率可控 -> 向上探进一档 */
 		if (sm_cur_idx > 0) {
 			int up_thr = g_active_cfg.steps[sm_cur_idx - 1].temp_max -
 				     g_active_cfg.hyst_temp;
@@ -728,8 +716,17 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		}
 	}
 
-	out_lvl = clamp(g_active_cfg.steps[sm_cur_idx].level,
-			g_bounds.min_level, g_bounds.max_level);
+	out_lvl = g_active_cfg.steps[sm_cur_idx].level;
+	if (is_puc && sd->bounds.max_level > 100) {
+		int sv_min = g_active_cfg.steps[g_active_cfg.n_steps - 1].level;
+		int sv_max = g_active_cfg.steps[0].level;
+
+		if (sv_max > sv_min)
+			out_lvl = sd->bounds.min_level +
+				  (out_lvl - sv_min) * (sd->bounds.max_level - sd->bounds.min_level) /
+				  (sv_max - sv_min);
+	}
+	out_lvl = clamp(out_lvl, sd->bounds.min_level, sd->bounds.max_level);
 	sm_last_out = out_lvl;
 	tune_unlock(flags);
 
@@ -740,8 +737,25 @@ static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
+static int cgcl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	return strategy_ret_common((struct cgcl_ctx *)ri->data, regs, &g_cgcl, false);
+}
+
+static int puc_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	return strategy_ret_common((struct cgcl_ctx *)ri->data, regs, &g_puc, true);
+}
+
 static struct kretprobe cgcl_krp = {
 	.handler = cgcl_ret,
+	.entry_handler = cgcl_entry,
+	.data_size = sizeof(struct cgcl_ctx),
+	.maxactive = 16,
+};
+
+static struct kretprobe puc_krp = {
+	.handler = puc_ret,
 	.entry_handler = cgcl_entry,
 	.data_size = sizeof(struct cgcl_ctx),
 	.maxactive = 16,
@@ -753,6 +767,7 @@ struct tz_ctx {
 };
 
 static bool tz_kp_ok;
+static bool vote_kp_ok;
 
 static int tz_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
@@ -797,28 +812,84 @@ static struct kretprobe tz_krp = {
 	.maxactive = 32,
 };
 
+/*
+ * 借鉴 op13-cvchg full_hook 思路：在未达安全红线且 enable=1 时，
+ * 拦截 CHG_FULL_* / LED_ON_VOTER / COOL_DOWN_VOTER 提前降流或禁用票，
+ * 提升 SVOOC / UFCS / PPS 亮屏与中高电量充电速度。
+ */
+static int vote_pre(struct kprobe *p, struct pt_regs *regs)
+{
+	unsigned long client_ptr = (unsigned long)regs->regs[1];
+	char name[24];
+	int soc, btemp;
+
+	if (!READ_ONCE(enable) || !kaddr_valid(client_ptr))
+		return 0;
+
+	soc = atomic_read(&g_cached_soc);
+	btemp = atomic_read(&g_cached_btemp);
+	if (g_active_cfg.stop_soc < 100 && soc >= g_active_cfg.stop_soc)
+		return 0;
+	if (btemp >= g_active_cfg.batt_max_temp)
+		return 0;
+
+	memset(name, 0, sizeof(name));
+	rd_mem(name, (const void *)client_ptr, sizeof(name) - 1);
+
+	if (strcmp(name, "CHG_FULL_COOL_VOTER") == 0 ||
+	    strcmp(name, "CHG_FULL_WARM_VOTER") == 0 ||
+	    strcmp(name, "CHG_FULL_VOTER") == 0) {
+		regs->regs[2] = 0;
+		regs->regs[3] = 0;
+	} else if (strcmp(name, "LED_ON_VOTER") == 0 ||
+		   strcmp(name, "COOL_DOWN_VOTER") == 0) {
+		regs->regs[2] = 0;
+	}
+	return 0;
+}
+
+static struct kprobe vote_kp = {
+	.symbol_name = "vote",
+	.pre_handler = vote_pre,
+};
+
 static int __init svooc_tune_init(void)
 {
 	int ret;
 
 	INIT_DELAYED_WORK(&psy_poll_dw, psy_poll_fn);
 
-	if (resolve_cgcl_get_data() != 0 || !g_cgcl_gd_addr)
+	if (resolve_strategy_get_data("cgcl_strategy_register", &g_cgcl) != 0 || !g_cgcl.gd_addr) {
+		pr_err("svooc_tune: cgcl_strategy_get_data not found\n");
 		return -ENOENT;
+	}
 
-	cgcl_krp.kp.addr = (kprobe_opcode_t *)g_cgcl_gd_addr;
+	cgcl_krp.kp.addr = (kprobe_opcode_t *)g_cgcl.gd_addr;
 	ret = register_kretprobe(&cgcl_krp);
 	if (ret < 0) {
 		pr_err("svooc_tune: register_kretprobe failed %d\n", ret);
 		return ret;
 	}
 	kp_ok = true;
+
+	if ((resolve_strategy_get_data("puc2_strategy_register", &g_puc) == 0 ||
+	     resolve_strategy_get_data("puc_strategy_register", &g_puc) == 0) &&
+	    g_puc.gd_addr) {
+		puc_krp.kp.addr = (kprobe_opcode_t *)g_puc.gd_addr;
+		if (register_kretprobe(&puc_krp) == 0)
+			puc_kp_ok = true;
+	}
+
 	if (register_kretprobe(&tz_krp) == 0)
 		tz_kp_ok = true;
+	if (register_kprobe(&vote_kp) == 0)
+		vote_kp_ok = true;
+
 	if (READ_ONCE(enable))
 		psy_poll_fn(NULL);
-	pr_info("svooc_tune: ready (enable=%d, ap_max=%d)\n",
-		enable ? 1 : 0, READ_ONCE(ap_max_temp));
+	pr_info("svooc_tune: ready (enable=%d, ap_max=%d, puc=%d, vote=%d)\n",
+		enable ? 1 : 0, READ_ONCE(ap_max_temp),
+		puc_kp_ok ? 1 : 0, vote_kp_ok ? 1 : 0);
 	return 0;
 }
 
@@ -826,9 +897,17 @@ static void __exit svooc_tune_exit(void)
 {
 	WRITE_ONCE(enable, false);
 	cancel_delayed_work_sync(&psy_poll_dw);
+	if (vote_kp_ok) {
+		unregister_kprobe(&vote_kp);
+		vote_kp_ok = false;
+	}
 	if (tz_kp_ok) {
 		unregister_kretprobe(&tz_krp);
 		tz_kp_ok = false;
+	}
+	if (puc_kp_ok) {
+		unregister_kretprobe(&puc_krp);
+		puc_kp_ok = false;
 	}
 	if (kp_ok) {
 		unregister_kretprobe(&cgcl_krp);

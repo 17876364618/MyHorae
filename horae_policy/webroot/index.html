@@ -1708,7 +1708,7 @@ pre.log-box {
       <div class="card-hdr" style="margin-bottom:8px;gap:8px">
         <div style="min-width:0">
           <div class="card-title" style="font-size:15px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span>SVOOC 内核探进提速</span>
+            <span>全协议内核探进提速 (SVOOC / UFCS / PPS)</span>
             <span class="badge-tonal" id="svoocTuneBadge" style="font-size:10px;padding:1px 7px">检测中</span>
           </div>
           <div id="svoocTuneSub" style="font-size:11.5px;color:var(--md-on-surface-variant);margin-top:2px">安全档位: --</div>
@@ -4231,6 +4231,7 @@ async function chgRefreshStatus() {
           if ($('svSafeTempInput') && s.sv_safe !== undefined) $('svSafeTempInput').value = s.sv_safe;
           if ($('svBattTempInput') && s.sv_btemp !== undefined) $('svBattTempInput').value = s.sv_btemp;
           if ($('svStopSocInput') && s.sv_soc !== undefined) $('svStopSocInput').value = s.sv_soc;
+          if ($('svApMaxInput') && s.sv_ap !== undefined) $('svApMaxInput').value = s.sv_ap;
         }
       } else {
         svCard.style.display = 'none';
@@ -5136,22 +5137,23 @@ async function svoocTuneApply(forceEnable) {
   const safeT = parseInt($('svSafeTempInput')?.value, 10);
   const battT = parseInt($('svBattTempInput')?.value, 10);
   const stopSoc = parseInt($('svStopSocInput')?.value, 10);
+  const apMax = parseInt($('svApMaxInput')?.value ?? '620', 10);
 
   if (!/^[0-9:,]+$/.test(steps)) {
     toast('阶梯格式错误，示例: 405:22,415:18,425:15,435:12');
     return;
   }
-  if ([hold, hyst, slope, safeT, battT, stopSoc].some(v => isNaN(v))) {
+  if ([hold, hyst, slope, safeT, battT, stopSoc, apMax].some(v => isNaN(v))) {
     toast('请填写完整的数字参数');
     return;
   }
   chgSetBusy(true);
   try {
     const out = await chgKsuExec(
-      `sh "${CHG_CTL}" svooc_tune_apply ${en} "${steps}" ${hold} ${hyst} ${slope} ${safeT} ${battT} ${stopSoc}`
+      `sh "${CHG_CTL}" svooc_tune_apply ${en} "${steps}" ${hold} ${hyst} ${slope} ${safeT} ${battT} ${stopSoc} ${apMax}`
     );
     _svTuneUserEditing = false;
-    toast(out && out.includes('ERR:') ? out.trim() : `SVOOC 探进已热加载 (enable=${en}, stop_soc=${stopSoc}%)`);
+    toast(out && out.includes('ERR:') ? out.trim() : `全协议探进已热加载 (enable=${en}, stop_soc=${stopSoc}%, ap_max=${(apMax/10).toFixed(1)}°C)`);
   } catch (e) {
     toast('热加载失败: ' + e.message);
   } finally {
