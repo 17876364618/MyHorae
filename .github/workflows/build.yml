@@ -25,15 +25,18 @@ jobs:
             repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_mt6991.git'
             branch: 'oneplus/mt6991_v_15.0.2_ace5_ultra'
             bid: '${{ github.event.inputs.gki_66_bid || 15863337 }}'
-          # 如需同时编译 6.1 / 5.15 通用版本，取消下方注释并填入对应 ci.android.com 的 build_id：
-          # - ver: '6.1'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android14-6.1'
-          #   bid: '12345678'
-          # - ver: '5.15'
-          #   repo: 'https://android.googlesource.com/kernel/common'
-          #   branch: 'android14-5.15'
-          #   bid: '12345678'
+          - ver: '6.12'
+            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8850.git'
+            branch: 'oneplus/sm8850_b_16.0.0_oneplus_15'
+            bid: '0'
+          - ver: '6.1'
+            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8650.git'
+            branch: 'oneplus/sm8650_b_16.0.0_ace_5'
+            bid: '0'
+          - ver: '5.15'
+            repo: 'https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550.git'
+            branch: 'oneplus/sm8550_b_16.0.0_ace_3'
+            bid: '0'
 
     steps:
       - name: Checkout repository

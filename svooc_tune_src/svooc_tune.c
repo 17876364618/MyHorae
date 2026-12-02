@@ -24,6 +24,7 @@
 #include <linux/string.h>
 #include <linux/thermal.h>
 #include <linux/types.h>
+#include <linux/version.h>
 #include <linux/workqueue.h>
 
 #define KADDR_MIN 0xffff000000000000UL
@@ -872,8 +873,17 @@ static int tz_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 		ceil = 750;
 	if (!ctx->tz || !ctx->temp)
 		return 0;
-	if (strcmp(ctx->tz->type, "ap_ntc") != 0)
-		return 0;
+	{
+		const char *tz_type;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
+		tz_type = thermal_zone_device_type(ctx->tz);
+#else
+		tz_type = ctx->tz->type;
+#endif
+		if (!tz_type || strcmp(tz_type, "ap_ntc") != 0)
+			return 0;
+	}
 	t = READ_ONCE(*ctx->temp);
 	if (t < ceil * 100)
 		WRITE_ONCE(*ctx->temp, 35000);
