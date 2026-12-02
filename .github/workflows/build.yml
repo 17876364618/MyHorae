@@ -45,7 +45,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libssl-dev cpio python3 curl dwarves
+          sudo apt-get install -y clang lld llvm bc bison flex libelf-dev libdw-dev libssl-dev cpio python3 curl dwarves
 
       - name: Fetch GKI common kernel & Module.symvers
         run: |
