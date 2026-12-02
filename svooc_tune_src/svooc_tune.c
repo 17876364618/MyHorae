@@ -24,6 +24,7 @@
 #include <linux/string.h>
 #include <linux/thermal.h>
 #include <linux/types.h>
+#include <linux/uaccess.h>
 #include <linux/version.h>
 #include <linux/workqueue.h>
 
@@ -40,13 +41,9 @@ static inline bool kaddr_valid(unsigned long p)
 
 static int rd_mem(void *dst, const void *src, size_t n)
 {
-	u8 *d = (u8 *)dst;
-	const u8 *s = (const u8 *)src;
-	size_t i;
-
-	for (i = 0; i < n; i++)
-		d[i] = READ_ONCE(s[i]);
-	return 0;
+	if (!src || !kaddr_valid((unsigned long)src))
+		return -EFAULT;
+	return copy_from_kernel_nofault(dst, src, n);
 }
 
 static u32 rd_u32(unsigned long a)
@@ -426,6 +423,14 @@ MODULE_PARM_DESC(stop_soc, "stop takeover when battery SOC >= stop_soc (1..100, 
 static int ap_max_temp = 620;
 module_param(ap_max_temp, int, 0644);
 MODULE_PARM_DESC(ap_max_temp, "ap_ntc spoof ceiling in 0.1C (default 620 = 62.0C, 0 = disabled)");
+
+static bool bypass_led_on;
+module_param(bypass_led_on, bool, 0644);
+MODULE_PARM_DESC(bypass_led_on, "ignore LED_ON_VOTER screen-on current throttling (default 0)");
+
+static bool bypass_smart_chg = true;
+module_param(bypass_smart_chg, bool, 0644);
+MODULE_PARM_DESC(bypass_smart_chg, "ignore BCC_VOTER / SLOW_CHG_VOTER smart/night throttling (default 1)");
 
 /* 探进式状态机运行时状态 */
 static int sm_cur_idx = -1;
@@ -966,32 +971,17 @@ static bool is_curr_votable(const char *vname)
 	       strcmp(vname, "WIRED_ICL") == 0;
 }
 
-static bool is_blocked_curr_client(const char *name)
-{
-	static const char *const blocked[] = {
-		"HIDL_VOTER", "USER_VOTER", "LED_ON_VOTER", "COOL_DOWN_VOTER",
-		"BCC_VOTER", "TEMP_VOTER", "THERM_VOTER", "STEP_VOTER",
-		"PLC_VOTER", "EIS_VOTER", "SLOW_CHG_VOTER", "PARALLEL_VOTER",
-		"IMP_VOTER",
-	};
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(blocked); i++) {
-		if (strcmp(name, blocked[i]) == 0)
-			return true;
-	}
-	return false;
-}
-
 static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 {
 	unsigned long votable_ptr = (unsigned long)regs->regs[0];
 	unsigned long client_ptr = (unsigned long)regs->regs[1];
+	bool led_on = READ_ONCE(bypass_led_on);
+	bool smart_chg = READ_ONCE(bypass_smart_chg);
 	char vname[28];
 	char cname[28];
 	int soc, btemp;
 
-	if (!READ_ONCE(enable) || !kaddr_valid(client_ptr))
+	if (!READ_ONCE(enable) || (!led_on && !smart_chg) || !kaddr_valid(client_ptr))
 		return 0;
 
 	soc = atomic_read(&g_cached_soc);
@@ -1004,24 +994,18 @@ static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!get_votable_name(votable_ptr, vname, sizeof(vname)))
 		return 0;
 
-	if (strcmp(vname, "COOL_DOWN") == 0) {
-		regs->regs[2] = 0;
-		regs->regs[3] = 0;
-		return 0;
-	}
-
 	if (!is_curr_votable(vname))
 		return 0;
 
 	memset(cname, 0, sizeof(cname));
-	rd_mem(cname, (const void *)client_ptr, sizeof(cname) - 1);
+	if (rd_mem(cname, (const void *)client_ptr, sizeof(cname) - 1) != 0)
+		return 0;
 
-	if (strcmp(cname, "CHG_FULL_COOL_VOTER") == 0 ||
-	    strcmp(cname, "CHG_FULL_WARM_VOTER") == 0 ||
-	    strcmp(cname, "CHG_FULL_VOTER") == 0) {
+	if (led_on && strcmp(cname, "LED_ON_VOTER") == 0) {
 		regs->regs[2] = 0;
-		regs->regs[3] = 0;
-	} else if (is_blocked_curr_client(cname)) {
+	} else if (smart_chg &&
+		   (strcmp(cname, "BCC_VOTER") == 0 ||
+		    strcmp(cname, "SLOW_CHG_VOTER") == 0)) {
 		regs->regs[2] = 0;
 	}
 	return 0;
@@ -1034,22 +1018,14 @@ static struct kprobe vote_kp = {
 
 static int __init svooc_tune_init(void)
 {
-	int ret;
-
 	INIT_DELAYED_WORK(&psy_poll_dw, psy_poll_fn);
 
-	if (resolve_strategy_get_data("cgcl_strategy_register", &g_cgcl, false) != 0 || !g_cgcl.gd_addr) {
-		pr_err("svooc_tune: cgcl_strategy_get_data not found\n");
-		return -ENOENT;
+	if (resolve_strategy_get_data("cgcl_strategy_register", &g_cgcl, false) == 0 &&
+	    g_cgcl.gd_addr) {
+		cgcl_krp.kp.addr = (kprobe_opcode_t *)g_cgcl.gd_addr;
+		if (register_kretprobe(&cgcl_krp) == 0)
+			kp_ok = true;
 	}
-
-	cgcl_krp.kp.addr = (kprobe_opcode_t *)g_cgcl.gd_addr;
-	ret = register_kretprobe(&cgcl_krp);
-	if (ret < 0) {
-		pr_err("svooc_tune: register_kretprobe failed %d\n", ret);
-		return ret;
-	}
-	kp_ok = true;
 
 	if ((resolve_strategy_get_data("puc2_strategy_register", &g_puc, true) == 0 ||
 	     resolve_strategy_get_data("puc_strategy_register", &g_puc, true) == 0) &&
@@ -1064,11 +1040,21 @@ static int __init svooc_tune_init(void)
 	if (register_kprobe(&vote_kp) == 0)
 		vote_kp_ok = true;
 
+	if (!kp_ok && !puc_kp_ok && !vote_kp_ok) {
+		if (tz_kp_ok) {
+			unregister_kretprobe(&tz_krp);
+			tz_kp_ok = false;
+		}
+		pr_err("svooc_tune: no compatible charging probes found\n");
+		return -ENOENT;
+	}
+
 	if (READ_ONCE(enable))
 		psy_poll_fn(NULL);
-	pr_info("svooc_tune: ready (enable=%d, ap_max=%d, puc=%d, vote=%d)\n",
+	pr_info("svooc_tune: ready (enable=%d, ap_max=%d, cgcl=%d, puc=%d, vote=%d, led=%d, smart=%d)\n",
 		enable ? 1 : 0, READ_ONCE(ap_max_temp),
-		puc_kp_ok ? 1 : 0, vote_kp_ok ? 1 : 0);
+		kp_ok ? 1 : 0, puc_kp_ok ? 1 : 0, vote_kp_ok ? 1 : 0,
+		bypass_led_on ? 1 : 0, bypass_smart_chg ? 1 : 0);
 	return 0;
 }
 

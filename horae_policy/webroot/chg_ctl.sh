@@ -367,6 +367,8 @@ status)
     SV_BTEMP="480"
     SV_SOC="80"
     SV_AP="620"
+    SV_LED="0"
+    SV_SMART="1"
     [ -f "$SVOOC_KO" ] && SV_KO="true"
     if [ -f "$SVOOC_CONF" ]; then
         . "$SVOOC_CONF" 2>/dev/null
@@ -379,6 +381,8 @@ status)
         SV_BTEMP="${BATT_MAX_TEMP:-$SV_BTEMP}"
         SV_SOC="${STOP_SOC:-$SV_SOC}"
         SV_AP="${AP_MAX_TEMP:-$SV_AP}"
+        SV_LED="${BYPASS_LED:-$SV_LED}"
+        SV_SMART="${BYPASS_SMART:-$SV_SMART}"
     fi
     if [ -d "$SVOOC_PARAM" ]; then
         SV_LOADED="true"
@@ -387,18 +391,26 @@ status)
         if [ -r "$SVOOC_PARAM/ap_max_temp" ]; then
             SV_AP=$(cat "$SVOOC_PARAM/ap_max_temp" 2>/dev/null | tr -d '\r\n ')
         fi
+        if [ -r "$SVOOC_PARAM/bypass_led_on" ]; then
+            SV_LED=$(cat "$SVOOC_PARAM/bypass_led_on" 2>/dev/null | tr -d '\r\n ')
+            case "$SV_LED" in Y|y|1) SV_LED="1" ;; *) SV_LED="0" ;; esac
+        fi
+        if [ -r "$SVOOC_PARAM/bypass_smart_chg" ]; then
+            SV_SMART=$(cat "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null | tr -d '\r\n ')
+            case "$SV_SMART" in Y|y|1) SV_SMART="1" ;; *) SV_SMART="0" ;; esac
+        fi
         if [ -r "$SVOOC_PARAM/status" ]; then
             read -r _kp SV_READY SV_MIN SV_MAX SV_SMAX SV_IDX SV_TEMP SV_OUT _c _o < "$SVOOC_PARAM/status" 2>/dev/null
         fi
     fi
 
-    printf '{"pid":"%s","injected":%s,"temp":%s,"vbat":%s,"soc":%s,"curr":%s,"vbus":%s,"ibus":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_soc":%s,"sv_ap":%s}\n' \
+    printf '{"pid":"%s","injected":%s,"temp":%s,"vbat":%s,"soc":%s,"curr":%s,"vbus":%s,"ibus":%s,"cool_down":%s,"fast_type":%s,"usb_online":%s,"usb_type":"%s","usb_sub":"%s","vooc_eff":"%s","wired_eff":"%s","has_default":%s,"has_hyper":%s,"mtk_supported":%s,"mtk_pid":"%s","mtk_injected":%s,"mtk_chg_disabled":%s,"ap_ntc":%s,"mtk_cooler_state":%s,"votable_supported":%s,"votable_writable":%s,"cd_force_active":%s,"cd_force_val":%s,"cd_eff":"%s","chg_vname":"%s","chg_force_active":%s,"chg_force_val":%s,"chg_eff":"%s","vooc_ing":%s,"pps_ing":%s,"vp_votes":"%s","vot_src":"%s","vot_items":"%s","sv_ko":%s,"sv_loaded":%s,"sv_en":%s,"sv_ready":%s,"sv_min":%s,"sv_max":%s,"sv_smax":%s,"sv_idx":%s,"sv_temp":%s,"sv_out":%s,"sv_steps":"%s","sv_hold":%s,"sv_hyst":%s,"sv_slope":%s,"sv_safe":%s,"sv_btemp":%s,"sv_soc":%s,"sv_ap":%s,"sv_led":%s,"sv_smart":%s}\n' \
         "$PID" "$INJECTED" "${TEMP:-0}" "${VBAT:-0}" "${SOC:-0}" "${CURR:-0}" "${USB_VBUS:-0}" "${IBUS:-0}" "${COOL:-0}" "${FAST:-0}" "${USB_ONLINE:-0}" "$USB_TYPE" "$USB_SUB" "${VOOC_EFF:-0}" "${WIRED_EFF:-0}" "$HAS_DEFAULT" "$HAS_HYPER" \
         "$MTK_SUP" "$MTK_PID" "$MTK_INJ" "$MTK_DIS" "${AP_NTC:-0}" "${MTK_COOL_STATE:-0}" \
         "$VOT_SUP" "$VOT_WR" "${CD_ACT:-0}" "${CD_VAL:-0}" "$CD_EFF" "$CHG_VNAME" "${CHG_VACT:-0}" "${CHG_VVAL:-0}" "$CHG_VEFF" \
         "${VOOC_ING:-0}" "${PPS_ING:-0}" "$VP_VOTES" "$VOT_ACTIVE_SRC" "$VOT_ITEMS" \
         "$SV_KO" "$SV_LOADED" "${SV_EN:-0}" "${SV_READY:-0}" "${SV_MIN:-0}" "${SV_MAX:-0}" "${SV_SMAX:-0}" "${SV_IDX:--1}" "${SV_TEMP:-0}" "${SV_OUT:-0}" \
-        "$SV_STEPS" "${SV_HOLD:-12}" "${SV_HYST:-4}" "${SV_SLOPE:-15}" "${SV_SAFE:-445}" "${SV_BTEMP:-480}" "${SV_SOC:-80}" "${SV_AP:-620}"
+        "$SV_STEPS" "${SV_HOLD:-12}" "${SV_HYST:-4}" "${SV_SLOPE:-15}" "${SV_SAFE:-445}" "${SV_BTEMP:-480}" "${SV_SOC:-80}" "${SV_AP:-620}" "${SV_LED:-0}" "${SV_SMART:-1}"
     ;;
 
 read)
@@ -660,6 +672,8 @@ svooc_tune_reload)
     MAX_SAFE_TEMP=445
     BATT_MAX_TEMP=480
     STOP_SOC=80
+    BYPASS_LED=0
+    BYPASS_SMART=1
     if [ -f "$SVOOC_CONF" ]; then
         . "$SVOOC_CONF" 2>/dev/null
     else
@@ -673,6 +687,8 @@ MAX_SAFE_TEMP=445
 BATT_MAX_TEMP=480
 STOP_SOC=80
 AP_MAX_TEMP=620
+BYPASS_LED=0
+BYPASS_SMART=1
 EOF
     fi
     if [ ! -d "$SVOOC_PARAM" ]; then
@@ -687,9 +703,11 @@ EOF
     printf '%s\n' "$BATT_MAX_TEMP" > "$SVOOC_PARAM/batt_max_temp" || exit 1
     printf '%s\n' "$STOP_SOC" > "$SVOOC_PARAM/stop_soc" || exit 1
     [ -w "$SVOOC_PARAM/ap_max_temp" ] && printf '%s\n' "${AP_MAX_TEMP:-620}" > "$SVOOC_PARAM/ap_max_temp" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/bypass_led_on" ] && printf '%s\n' "${BYPASS_LED:-0}" > "$SVOOC_PARAM/bypass_led_on" 2>/dev/null || true
+    [ -w "$SVOOC_PARAM/bypass_smart_chg" ] && printf '%s\n' "${BYPASS_SMART:-1}" > "$SVOOC_PARAM/bypass_smart_chg" 2>/dev/null || true
     printf '1\n' > "$SVOOC_PARAM/reload" || { echo "ERR: kernel reload rejected"; exit 1; }
     printf '%s\n' "$ENABLE" > "$SVOOC_PARAM/enable" || exit 1
-    echo "OK: svooc_tune reloaded (enable=$ENABLE stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-620})"
+    echo "OK: svooc_tune reloaded (enable=$ENABLE stop_soc=$STOP_SOC ap_max=${AP_MAX_TEMP:-620} led=${BYPASS_LED:-0} smart=${BYPASS_SMART:-1})"
     ;;
 
 svooc_tune_apply)
@@ -702,7 +720,11 @@ svooc_tune_apply)
     _BTEMP="${8:-480}"
     _SOC="${9:-80}"
     _AP="${10:-620}"
+    _LED="${11:-0}"
+    _SMART="${12:-1}"
     echo "$_EN" | grep -qE '^[01]$' || { echo "ERR: invalid enable"; exit 1; }
+    echo "$_LED" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_led"; exit 1; }
+    echo "$_SMART" | grep -qE '^[01]$' || { echo "ERR: invalid bypass_smart"; exit 1; }
     echo "$_STEPS" | grep -qE '^[0-9:,]+$' || { echo "ERR: invalid steps format"; exit 1; }
     for _n in "$_HOLD" "$_HYST" "$_SLOPE" "$_SAFE" "$_BTEMP" "$_SOC" "$_AP"; do
         echo "$_n" | grep -qE '^[0-9]+$' || { echo "ERR: non-numeric param"; exit 1; }
@@ -718,6 +740,8 @@ MAX_SAFE_TEMP=$_SAFE
 BATT_MAX_TEMP=$_BTEMP
 STOP_SOC=$_SOC
 AP_MAX_TEMP=$_AP
+BYPASS_LED=$_LED
+BYPASS_SMART=$_SMART
 EOF
     mv -f "$SVOOC_CONF.tmp" "$SVOOC_CONF"
     if [ -d "$SVOOC_PARAM" ] || [ -f "$SVOOC_KO" ]; then
