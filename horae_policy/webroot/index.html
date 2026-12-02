@@ -1764,9 +1764,8 @@ pre.log-box {
             <input type="checkbox" id="svBypassSmartSwitch" checked onchange="svoocTuneApply()" style="accent-color:var(--md-primary);width:16px;height:16px">
           </label>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px">
-          <span style="font-size:11px;color:var(--md-on-surface-variant)">配置持久化于 /data/adb/horae_policy/svooc_tune.conf</span>
-          <button class="sm tonal-primary" onclick="svoocTuneApply()">保存并热加载</button>
+        <div style="font-size:11px;color:var(--md-on-surface-variant);margin-top:2px">
+          参数修改后点击右下角「部署」按钮即可一并保存并热加载（持久化于 /data/adb/horae_policy/svooc_tune.conf）
         </div>
       </div>
     </div>
@@ -5160,8 +5159,7 @@ async function svoocTuneToggle(checked) {
   await svoocTuneApply(checked ? 1 : 0);
 }
 
-async function svoocTuneApply(forceEnable) {
-  if (chgIsBusy) return;
+async function svoocTuneApplyCore(forceEnable, silent) {
   const sw = $('svoocTuneSwitch');
   const en = (typeof forceEnable === 'number') ? forceEnable : (sw && sw.checked ? 1 : 0);
   const steps = ($('svStepsInput')?.value || '').trim();
@@ -5176,20 +5174,28 @@ async function svoocTuneApply(forceEnable) {
   const bypassSmart = $('svBypassSmartSwitch') ? ($('svBypassSmartSwitch').checked ? 1 : 0) : 1;
 
   if (!/^[0-9:,]+$/.test(steps)) {
-    toast('阶梯格式错误，示例: 405:22,415:18,425:15,435:12');
-    return;
+    throw new Error('阶梯格式错误，示例: 405:22,415:18,425:15,435:12');
   }
   if ([hold, hyst, slope, safeT, battT, stopSoc, apMax].some(v => isNaN(v))) {
-    toast('请填写完整的数字参数');
-    return;
+    throw new Error('请填写完整的探进参数');
   }
+  const out = await chgKsuExec(
+    `sh "${CHG_CTL}" svooc_tune_apply ${en} "${steps}" ${hold} ${hyst} ${slope} ${safeT} ${battT} ${stopSoc} ${apMax} ${bypassLed} ${bypassSmart}`
+  );
+  _svTuneUserEditing = false;
+  if (out && out.includes('ERR:')) {
+    throw new Error(out.trim());
+  }
+  if (!silent) {
+    toast(`全协议探进已热加载 (enable=${en}, 亮屏=${bypassLed}, 智能保护=${bypassSmart})`);
+  }
+}
+
+async function svoocTuneApply(forceEnable) {
+  if (chgIsBusy) return;
   chgSetBusy(true);
   try {
-    const out = await chgKsuExec(
-      `sh "${CHG_CTL}" svooc_tune_apply ${en} "${steps}" ${hold} ${hyst} ${slope} ${safeT} ${battT} ${stopSoc} ${apMax} ${bypassLed} ${bypassSmart}`
-    );
-    _svTuneUserEditing = false;
-    toast(out && out.includes('ERR:') ? out.trim() : `全协议探进已热加载 (enable=${en}, 亮屏=${bypassLed}, 智能保护=${bypassSmart})`);
+    await svoocTuneApplyCore(forceEnable, false);
   } catch (e) {
     toast('热加载失败: ' + e.message);
   } finally {
@@ -5326,7 +5332,13 @@ async function chgSaveAndReload() {
     const b64 = chgToBase64(text);
     await chgKsuExec(`sh "${CHG_CTL}" save "${chgCurrentFile}" "${b64}"`);
     const rel = await chgKsuExec(`sh "${CHG_CTL}" reload`);
-    toast('已保存并重载: ' + (rel.trim() || 'OK'));
+    const svCard = $('svoocTuneCard');
+    if (svCard && svCard.style.display !== 'none') {
+      await svoocTuneApplyCore(undefined, true);
+      toast('已保存曲线与探进参数并热重载');
+    } else {
+      toast('已保存并重载: ' + (rel.trim() || 'OK'));
+    }
     await chgLoadFile(chgCurrentFile, 'current');
     await chgRefreshStatus();
   } catch (e) {
