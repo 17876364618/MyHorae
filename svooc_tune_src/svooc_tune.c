@@ -917,7 +917,7 @@ static bool is_known_votable_name(const char *s)
 {
 	static const char *const known[] = {
 		"VOOC_CURR", "PPS_CURR", "UFCS_CURR", "WIRED_FCC", "WIRED_ICL",
-		"COOL_DOWN", "CHG_DISABLE", "WIRED_CHARGING_DISABLE",
+		"VOOC_NOT_ALLOW", "COOL_DOWN", "CHG_DISABLE", "WIRED_CHARGING_DISABLE",
 		"WIRED_CHARGE_SUSPEND", "CHG_SUSPEND", "FV_MAX", "FV_MIN",
 	};
 	int i;
@@ -980,8 +980,9 @@ static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 	char vname[28];
 	char cname[28];
 	int soc, btemp;
+	bool is_vooc_allow;
 
-	if (!READ_ONCE(enable) || (!led_on && !smart_chg) || !kaddr_valid(client_ptr))
+	if (!READ_ONCE(enable) || !kaddr_valid(client_ptr))
 		return 0;
 
 	soc = atomic_read(&g_cached_soc);
@@ -994,12 +995,20 @@ static int vote_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!get_votable_name(votable_ptr, vname, sizeof(vname)))
 		return 0;
 
-	if (!is_curr_votable(vname))
+	is_vooc_allow = (strcmp(vname, "VOOC_NOT_ALLOW") == 0);
+	if (!is_vooc_allow && !is_curr_votable(vname))
 		return 0;
 
 	memset(cname, 0, sizeof(cname));
 	if (rd_mem(cname, (const void *)client_ptr, sizeof(cname) - 1) != 0)
 		return 0;
+
+	if (is_vooc_allow) {
+		if (strcmp(cname, "WARM_SOC_VOTER") == 0 ||
+		    strcmp(cname, "WARM_VOL_VOTER") == 0)
+			regs->regs[2] = 0;
+		return 0;
+	}
 
 	if (led_on && strcmp(cname, "LED_ON_VOTER") == 0) {
 		regs->regs[2] = 0;
