@@ -1410,13 +1410,13 @@ pre.log-box {
           <span style="font-size:12.5px;color:var(--md-on-surface-variant)">左右拖动滑条调整相对原厂基准的偏移量</span>
           <span class="slider-val-lbl" id="offsetValLabel">0°C (默认)</span>
         </div>
-        <input type="range" id="offsetSlider" class="md-slider" min="-10" max="10" step="1" value="0" oninput="onOffsetSliderChange(this.value, false)">
+        <input type="range" id="offsetSlider" class="md-slider" min="-20" max="20" step="1" value="0" oninput="onOffsetSliderChange(this.value, false)">
         <div class="slider-ticks">
           <span>-10°C</span>
           <span>-5°C</span>
           <span>0°C 默认</span>
-          <span>+5°C</span>
           <span>+10°C</span>
+          <span>+20°C</span>
         </div>
       </div>
     </div>
@@ -1493,10 +1493,10 @@ pre.log-box {
             <span class="slider-val-lbl" id="fittingOffsetValLabel">0°C (默认)</span>
           </div>
         </div>
-        <input type="range" id="fittingOffsetSlider" class="md-slider" min="-10" max="10" step="0.5" value="0" oninput="onFittingOffsetSliderChange(this.value)">
+        <input type="range" id="fittingOffsetSlider" class="md-slider" min="-20" max="20" step="1" value="0" oninput="onFittingOffsetSliderChange(this.value)">
         <div class="slider-ticks">
+          <span>-20°C</span>
           <span>-10°C</span>
-          <span>-5°C</span>
           <span>0°C 默认</span>
           <span>+5°C</span>
           <span>+10°C</span>
@@ -3022,8 +3022,8 @@ function syncOffsetSliderDisplay() {
     if (d !== firstDiff) uniform = false;
   }
   const avgDiff = Math.round(sumDiff / cmpLen);
-  const clamped = Math.max(-10, Math.min(10, avgDiff));
-  slider.value = String(clamped);
+  const clamped = Math.max(-10, Math.min(20, avgDiff));
+  slider.value = String(clamped <= 0 ? clamped * 2 : clamped);
 
   const signStr = avgDiff > 0 ? `+${avgDiff}°C` : `${avgDiff}°C`;
   if (uniform && up.length === fm.up.length) {
@@ -3035,7 +3035,8 @@ function syncOffsetSliderDisplay() {
 
 function onOffsetSliderChange(rawOffset, showToast = false) {
   if (!cfg || !cfg.thermal_status_model) return;
-  const offset = parseInt(rawOffset, 10) || 0;
+  const rawPos = parseInt(rawOffset, 10) || 0;
+  const offset = rawPos <= 0 ? Math.round(rawPos / 2) : rawPos;
   const gap = parseInt($('inHystGap').value, 10) || 2;
   const fm = getFactoryModel();
   const tm = cfg.thermal_status_model;
@@ -3366,8 +3367,8 @@ function syncFittingOffsetSliderDisplay() {
   const sum = diffs.reduce((a, b) => a + b, 0);
   const avgDiff = Math.round((sum / diffs.length) * 2) / 2;
   const uniform = diffs.every(d => Math.abs(d - diffs[0]) < 0.05);
-  const clamped = Math.max(-10, Math.min(10, avgDiff));
-  slider.value = String(clamped);
+  const clamped = Math.max(-20, Math.min(10, avgDiff));
+  slider.value = String(clamped <= 0 ? clamped : Math.round(clamped * 2));
 
   const valText = Number.isInteger(avgDiff) ? String(avgDiff) : avgDiff.toFixed(1);
   const signStr = avgDiff > 0 ? `+${valText}°C` : `${valText}°C`;
@@ -3397,7 +3398,8 @@ function onFittingOffsetSliderChange(rawOffset) {
   const models = cfg?.shell_temp_fitting_model?.default?.temp_model;
   const baseModels = factoryCfg?.shell_temp_fitting_model?.default?.temp_model;
   if (!models) return;
-  const offsetDeg = parseFloat(rawOffset) || 0;
+  const rawPos = parseFloat(rawOffset) || 0;
+  const offsetDeg = rawPos <= 0 ? rawPos : Math.round((rawPos / 2) * 2) / 2;
   Object.keys(models).forEach(k => {
     const m = models[k];
     if (m && typeof m.const_coeff === 'number') {
