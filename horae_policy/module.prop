@@ -1,6 +1,6 @@
 id=horae_policy
 name=Horae温控策略自定义
-version=v2.8
-versionCode=28
+version=v2.9
+versionCode=29
 author=汲水拾遗
 description=OPPO / OnePlus / Realme Horae 温控策略与充电曲线自定义 WebUI 模块。支持温控阈值与壳温拟合独立开关及分区部署、零挂载 ptrace+GOT 劫持自定义充电温控曲线、全局备份与一键还原、启动差异检测同步及卸载自动还原原厂配置。
